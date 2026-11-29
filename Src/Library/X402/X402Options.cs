@@ -70,7 +70,9 @@ public sealed class X402Defaults
     public string? Asset { get; set; }
 
     /// <summary>
-    /// max timeout in seconds advertised to buyers
+    /// max timeout in seconds advertised to buyers. in <see cref="Settle.AfterSuccess" /> mode, it also cancels a handler that runs longer than this (with
+    /// a 504 response and no settlement) when no request timeout from <c>UseRequestTimeouts()</c> applies to the endpoint. for request timeouts to take
+    /// its place and skip settlement, <c>UseRequestTimeouts()</c> must come before <c>UseX402()</c>.
     /// </summary>
     public int MaxTimeoutSeconds { get; set; } = 300;
 
@@ -146,7 +148,7 @@ public sealed class X402EndpointOptions
     public string? MimeType { get; set; }
 
     /// <summary>
-    /// max timeout override
+    /// max timeout override. also caps the handler's run time like <see cref="X402Defaults.MaxTimeoutSeconds" /> does.
     /// </summary>
     public int? MaxTimeoutSeconds { get; set; }
 

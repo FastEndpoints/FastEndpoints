@@ -89,6 +89,14 @@ See the [configuration settings documentation](https://fast-endpoints.com/docs/c
 
 ## Fixes 🪲
 
+<details><summary>x402 payments weren't settled when the client disconnected after the handler ran</summary>
+
+In the default `Settle.AfterSuccess` mode, settlement was tied to the client's connection. A client that disconnected after the handler had done its work (but before settlement finished) got the paid work done without paying, and could resend the same payment signature for more free work. A client disconnect no longer cancels the handler or the settlement of a payment-protected endpoint, so a successful result is now settled even if the client is no longer around to receive the response.
+
+⚠️ In this mode, the handler's cancellation token (and `HttpContext.RequestAborted`) no longer fires when the client disconnects. Request timeouts still cancel the handler and skip settlement, but `UseRequestTimeouts()` must now come before `UseX402()`. In the other order, requests to paid endpoints that have a request timeout fail with an exception that says so. If no request timeout applies to the endpoint, `MaxTimeoutSeconds` (300 by default) now caps the handler's run time instead, with a 504 response and no settlement. Configure a request timeout or raise `MaxTimeoutSeconds` for handlers that legitimately take longer, or use `Settle.BeforeHandler` for long-running endpoints whose work should stop when the client disconnects. See the [x402 payments documentation](https://fast-endpoints.com/docs/x402-payments#settlement-timing) for details.
+
+</details>
+
 <details><summary>Numbers and dates from route, query, form, header, cookie and claim values were parsed with the current culture</summary>
 
 If your app used `UseRequestLocalization()`, or ran on a server with a locale like `de-DE` (where `.` is the thousands separator), a request like `?amount=1.5` silently bound as `15`, and a date like `03/04/2024` could swap day and month. These values are now always parsed with the invariant culture, the same as JSON bodies and ASP.NET Core minimal APIs, in both JIT and Native AOT builds. If your own types have a `TryParse(string, IFormatProvider, out T)` method, it's now preferred over `TryParse(string, out T)` and always receives `CultureInfo.InvariantCulture`.

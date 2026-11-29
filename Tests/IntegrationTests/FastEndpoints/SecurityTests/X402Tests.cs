@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using TestCases.X402;
 
 namespace SecurityTests;
 
@@ -53,6 +54,141 @@ public class X402Tests(Sut app) : TestBase<Sut>
         rsp.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
         body.ShouldContain("failure");
         rsp.Headers.Contains("PAYMENT-RESPONSE").ShouldBeFalse();
+    }
+
+    [Theory, InlineData("client-abort"), InlineData("client-abort-request-timeout")]
+    public async Task ClientDisconnectDuringHandlerStillSettlesInDefaultMode(string route)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var settled = FakeFacilitatorClient.TrackSettlement($"{FakeFacilitatorClient.TrackedTokenPrefix}{id}");
+        var (started, release) = ClientAbortEndpointBase.Requests[id] = (new(TaskCreationOptions.RunContinuationsAsynchronously),
+                                                                          new(TaskCreationOptions.RunContinuationsAsynchronously));
+
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"/api/test-cases/x402/{route}?id={id}");
+        req.Headers.Add("PAYMENT-SIGNATURE", PaymentSignature($"{FakeFacilitatorClient.TrackedTokenPrefix}{id}", "1000", "eip155:84532", "0xdefault", "0xasset"));
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+        var send = app.GuestClient.SendAsync(req, cts.Token);
+
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            await cts.CancelAsync();
+        }
+        finally
+        {
+            release.TrySetResult(); //the handler ignores the disconnect, so it would otherwise outlive the test
+        }
+
+        await Should.ThrowAsync<TaskCanceledException>(() => send.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        await settled.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task ServerAbortDuringHandlerDoesNotSettleInDefaultMode()
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var settled = FakeFacilitatorClient.TrackSettlement($"{FakeFacilitatorClient.TrackedTokenPrefix}{id}");
+        var completed = ServerAbortEndpoint.Completions[id] = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"/api/test-cases/x402/server-abort?id={id}");
+        req.Headers.Add("PAYMENT-SIGNATURE", PaymentSignature($"{FakeFacilitatorClient.TrackedTokenPrefix}{id}", "1000", "eip155:84532", "0xdefault", "0xasset"));
+
+        await Should.ThrowAsync<Exception>(() => app.GuestClient.SendAsync(req, TestContext.Current.CancellationToken));
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        settled.IsCompleted.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RequestTimeoutStillCancelsHandlerAndSkipsSettlementInDefaultMode()
+    {
+        var payToken = $"{FakeFacilitatorClient.TrackedTokenPrefix}{Guid.NewGuid():N}";
+        var settled = FakeFacilitatorClient.TrackSettlement(payToken);
+
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/test-cases/x402/request-timeout?handlerDelayMs=30000");
+        req.Headers.Add("PAYMENT-SIGNATURE", PaymentSignature(payToken, "1000", "eip155:84532", "0xdefault", "0xasset"));
+
+        using var rsp = await app.GuestClient.SendAsync(req, TestContext.Current.CancellationToken);
+
+        rsp.StatusCode.ShouldBe(HttpStatusCode.GatewayTimeout);
+        rsp.Headers.Contains("PAYMENT-RESPONSE").ShouldBeFalse();
+        settled.IsCompleted.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RequestTimeoutSwallowedByHandlerStillSkipsSettlementInDefaultMode()
+    {
+        var payToken = $"{FakeFacilitatorClient.TrackedTokenPrefix}{Guid.NewGuid():N}";
+        var settled = FakeFacilitatorClient.TrackSettlement(payToken);
+
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/test-cases/x402/request-timeout?handlerDelayMs=30000&swallowTimeout=true");
+        req.Headers.Add("PAYMENT-SIGNATURE", PaymentSignature(payToken, "1000", "eip155:84532", "0xdefault", "0xasset"));
+
+        using var rsp = await app.GuestClient.SendAsync(req, TestContext.Current.CancellationToken);
+
+        rsp.StatusCode.ShouldBe(HttpStatusCode.GatewayTimeout);
+        rsp.Headers.Contains("PAYMENT-RESPONSE").ShouldBeFalse();
+        settled.IsCompleted.ShouldBeFalse();
+    }
+
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task MaxTimeoutCancelsHandlerAndSkipsSettlementWithoutRequestTimeout(bool swallowTimeout)
+    {
+        var payToken = $"{FakeFacilitatorClient.TrackedTokenPrefix}{Guid.NewGuid():N}";
+        var settled = FakeFacilitatorClient.TrackSettlement(payToken);
+
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"/api/test-cases/x402/max-timeout?swallowTimeout={swallowTimeout}");
+        req.Headers.Add("PAYMENT-SIGNATURE", PaymentSignature(payToken, "1000", "eip155:84532", "0xdefault", "0xasset", maxTimeoutSeconds: 1));
+
+        using var rsp = await app.GuestClient.SendAsync(req, TestContext.Current.CancellationToken);
+
+        rsp.StatusCode.ShouldBe(HttpStatusCode.GatewayTimeout);
+        rsp.Headers.Contains("PAYMENT-RESPONSE").ShouldBeFalse();
+        settled.IsCompleted.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RequestTimeoutDuringSettlementStillDeliversSettledResponse()
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/test-cases/x402/request-timeout?handlerDelayMs=0");
+        req.Headers.Add("PAYMENT-SIGNATURE", PaymentSignature("slow-settle", "1000", "eip155:84532", "0xdefault", "0xasset"));
+
+        using var rsp = await app.GuestClient.SendAsync(req, TestContext.Current.CancellationToken);
+        var body = await rsp.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        rsp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        body.ShouldContain("success");
+        Decode(rsp.Headers.GetValues("PAYMENT-RESPONSE").Single()).GetProperty("success").GetBoolean().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task FailedSettlementAfterHandlerSuccessReturns402()
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/test-cases/x402/success");
+        req.Headers.Add("PAYMENT-SIGNATURE", PaymentSignature("settle-fails", "1000", "eip155:84532", "0xdefault", "0xasset"));
+
+        using var rsp = await app.GuestClient.SendAsync(req, TestContext.Current.CancellationToken);
+        var body = await rsp.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        rsp.StatusCode.ShouldBe((HttpStatusCode)402);
+        body.ShouldNotContain("success");
+        Decode(rsp.Headers.GetValues("PAYMENT-RESPONSE").Single()).GetProperty("success").GetBoolean().ShouldBeFalse();
+        Decode(rsp.Headers.GetValues("PAYMENT-REQUIRED").Single()).GetProperty("error").GetString().ShouldBe("settlement_failed");
+    }
+
+    [Fact]
+    public async Task FailedSettlementBeforeHandlerReturns402WithoutRunningHandler()
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/test-cases/x402/pre-settled");
+        req.Headers.Add("PAYMENT-SIGNATURE", PaymentSignature("settle-fails", "1000", "eip155:84532", "0xdefault", "0xasset"));
+
+        using var rsp = await app.GuestClient.SendAsync(req, TestContext.Current.CancellationToken);
+        var body = await rsp.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        rsp.StatusCode.ShouldBe((HttpStatusCode)402);
+        body.ShouldNotContain("pre-settled");
+        Decode(rsp.Headers.GetValues("PAYMENT-RESPONSE").Single()).GetProperty("success").GetBoolean().ShouldBeFalse();
+        Decode(rsp.Headers.GetValues("PAYMENT-REQUIRED").Single()).GetProperty("error").GetString().ShouldBe("settlement_failed");
     }
 
     [Fact]
@@ -199,7 +335,8 @@ public class X402Tests(Sut app) : TestBase<Sut>
                                    string asset,
                                    bool includeResource = true,
                                    long? validAfter = null,
-                                   long? validBefore = null)
+                                   long? validBefore = null,
+                                   int maxTimeoutSeconds = 300)
     {
         validAfter ??= DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeSeconds();
         validBefore ??= DateTimeOffset.UtcNow.AddMinutes(4).ToUnixTimeSeconds();
@@ -214,7 +351,7 @@ public class X402Tests(Sut app) : TestBase<Sut>
                 ["amount"] = amount,
                 ["asset"] = asset,
                 ["payTo"] = payTo,
-                ["maxTimeoutSeconds"] = 300
+                ["maxTimeoutSeconds"] = maxTimeoutSeconds
             },
             ["payload"] = new JsonObject
             {

@@ -31,6 +31,7 @@ bld.Services
    .AddResponseCaching()
    .AddFastEndpoints(DiscoveredTypes.All)
    .AddX402()
+   .AddRequestTimeouts()
    .AddAuthenticationJwtBearer(
        s => s.SigningKey = bld.Configuration["TokenKey"]!,
        b => b.Events = new()
@@ -82,6 +83,7 @@ app.UseRequestLocalization(
    .UseJwtRevocation<JwtBlacklistChecker>()
    .UseAuthentication()
    .UseAuthorization()
+   .UseRequestTimeouts()
    .UseX402(
        o =>
        {

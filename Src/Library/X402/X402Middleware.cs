@@ -1,7 +1,10 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using System.Text.Json.Nodes;
 
 namespace FastEndpoints;
@@ -70,36 +73,33 @@ sealed class X402Middleware(RequestDelegate next)
             VerificationResult = verification
         };
 
-        if (GetSettlementMode(metadata) == Settle.BeforeHandler)
-        {
-            var settlement = await facilitator.SettleAsync(new() { PaymentPayload = payload, PaymentRequirements = requirements }, ctx.RequestAborted);
-            requestContext.SettlementResult = settlement;
-            ctx.SetX402RequestContext(requestContext);
-
-            if (!settlement.Success)
-            {
-                ctx.Response.Headers[X402Constants.PaymentResponseHeader] = X402Serializer.ToBase64(settlement, X402Serializer.Context.SettlementResponse);
-                await SendPaymentRequiredAsync(ctx, resolved, requirements, settlement.ErrorReason);
-
-                return;
-            }
-
-            ctx.Response.Headers[X402Constants.PaymentResponseHeader] = X402Serializer.ToBase64(settlement, X402Serializer.Context.SettlementResponse);
-            ctx.Items[PipelineKey] = true;
-
-            try
-            {
-                await next(ctx);
-            }
-            finally
-            {
-                ctx.Items.Remove(PipelineKey);
-            }
-
-            return;
-        }
-
         ctx.SetX402RequestContext(requestContext);
+
+        if (GetSettlementMode(metadata) == Settle.BeforeHandler)
+            await SettleBeforeHandlerAsync(ctx, facilitator, requestContext, resolved);
+        else
+            await SettleAfterSuccessAsync(ctx, facilitator, requestContext, resolved);
+    }
+
+    async Task SettleBeforeHandlerAsync(HttpContext ctx,
+                                        IX402FacilitatorClient facilitator,
+                                        X402RequestContext requestContext,
+                                        X402ResolvedPaymentConfig resolved)
+    {
+        if (!await TrySettleAsync(ctx, facilitator, requestContext, resolved, clearOnFailure: false, ctx.RequestAborted))
+            return;
+
+        await InvokeNextAsync(ctx);
+    }
+
+    async Task SettleAfterSuccessAsync(HttpContext ctx,
+                                       IX402FacilitatorClient facilitator,
+                                       X402RequestContext requestContext,
+                                       X402ResolvedPaymentConfig resolved)
+    {
+        //the response is buffered and settlement depends on the handler completing, so a client disconnect must not cancel paid work or skip
+        //its settlement. downstream code only sees request timeouts (or the max timeout) and the host having stopped (i.e. after kestrel's graceful drain).
+        using var lifetime = new PaidRequestLifetimeFeature(ctx, resolved.MaxTimeoutSeconds);
 
         var originalBody = ctx.Response.Body;
         await using var bufferedBody = new BufferedResponseStream(originalBody);
@@ -107,34 +107,51 @@ sealed class X402Middleware(RequestDelegate next)
 
         try
         {
-            ctx.Items[PipelineKey] = true;
-            await next(ctx);
+            await InvokeNextAsync(ctx);
 
             if (ctx.Response.StatusCode >= 400)
             {
-                await bufferedBody.CopyToInnerAsync(ctx.RequestAborted);
+                await bufferedBody.CopyToInnerAsync(lifetime.OriginalRequestAborted);
 
                 return;
             }
 
-            var settlement = await facilitator.SettleAsync(new() { PaymentPayload = payload, PaymentRequirements = requirements }, ctx.RequestAborted);
-            requestContext.SettlementResult = settlement;
-
-            if (!settlement.Success)
-            {
-                ctx.Response.Clear();
-                ctx.Response.Headers[X402Constants.PaymentResponseHeader] = X402Serializer.ToBase64(settlement, X402Serializer.Context.SettlementResponse);
-                await SendPaymentRequiredAsync(ctx, resolved, requirements, settlement.ErrorReason);
-
+            //the server aborted the response (e.g. Send.StreamAsync() on cancellation), so the client gets nothing to pay for
+            if (lifetime.Aborted)
                 return;
-            }
 
-            ctx.Response.Headers[X402Constants.PaymentResponseHeader] = X402Serializer.ToBase64(settlement, X402Serializer.Context.SettlementResponse);
-            await bufferedBody.CopyToInnerAsync(ctx.RequestAborted);
+            //a request timeout cut the handler short, even if it swallowed the cancellation and returned a success status
+            lifetime.RequestAborted.ThrowIfCancellationRequested();
+
+            //the handler's work is done, so neither a disconnect nor a request timeout may skip its settlement
+            if (!await TrySettleAsync(ctx, facilitator, requestContext, resolved, clearOnFailure: true, lifetime.AppStopped))
+                return;
+
+            await bufferedBody.CopyToInnerAsync(CancellationToken.None); //payment is settled, so the response must be delivered if the client is still there
+        }
+        catch (OperationCanceledException) when (lifetime.MaxTimeoutReached && !ctx.Response.HasStarted)
+        {
+            //same outcome as a UseRequestTimeouts() timeout
+            ctx.Response.Clear();
+            ctx.Response.StatusCode = StatusCodes.Status504GatewayTimeout;
         }
         finally
         {
             ctx.Response.Body = originalBody;
+        }
+    }
+
+    //the pipeline key lets Endpoint.ExecAsync run a paid endpoint, so it must only be present while next() runs
+    async Task InvokeNextAsync(HttpContext ctx)
+    {
+        ctx.Items[PipelineKey] = true;
+
+        try
+        {
+            await next(ctx);
+        }
+        finally
+        {
             ctx.Items.Remove(PipelineKey);
         }
     }
@@ -270,6 +287,32 @@ sealed class X402Middleware(RequestDelegate next)
         return true;
     }
 
+    //records the settlement and writes the PAYMENT-RESPONSE header. sends a 402 and returns false if settlement failed.
+    static async Task<bool> TrySettleAsync(HttpContext ctx,
+                                           IX402FacilitatorClient facilitator,
+                                           X402RequestContext requestContext,
+                                           X402ResolvedPaymentConfig config,
+                                           bool clearOnFailure,
+                                           CancellationToken ct)
+    {
+        var settlement = await facilitator.SettleAsync(
+                             new() { PaymentPayload = requestContext.PaymentPayload, PaymentRequirements = requestContext.PaymentRequirements },
+                             ct);
+        requestContext.SettlementResult = settlement;
+
+        if (!settlement.Success && clearOnFailure)
+            ctx.Response.Clear();
+
+        ctx.Response.Headers[X402Constants.PaymentResponseHeader] = X402Serializer.ToBase64(settlement, X402Serializer.Context.SettlementResponse);
+
+        if (settlement.Success)
+            return true;
+
+        await SendPaymentRequiredAsync(ctx, config, requestContext.PaymentRequirements, settlement.ErrorReason);
+
+        return false;
+    }
+
     static async Task SendPaymentRequiredAsync(HttpContext ctx, X402ResolvedPaymentConfig config, PaymentRequirements requirements, string? error = null)
     {
         var paymentRequired = new PaymentRequiredResponse
@@ -289,5 +332,81 @@ sealed class X402Middleware(RequestDelegate next)
         ctx.Response.Headers.CacheControl = "no-store";
         ctx.Response.Headers[X402Constants.PaymentRequiredHeader] = X402Serializer.ToBase64(paymentRequired, X402Serializer.Context.PaymentRequiredResponse);
         await ctx.Response.StartAsync(ctx.RequestAborted);
+    }
+
+    sealed class PaidRequestLifetimeFeature : IHttpRequestLifetimeFeature, IDisposable
+    {
+        readonly HttpContext _ctx;
+        readonly IHttpRequestLifetimeFeature? _original;
+        readonly CancellationTokenSource? _cts;
+        readonly CancellationTokenSource? _maxTimeout;
+        bool _timeoutFeatureSeen;
+        CancellationToken _requestAborted;
+
+        //the replaced RequestAborted token. it fires on a client disconnect, and also on a request timeout if UseRequestTimeouts() runs earlier.
+        public CancellationToken OriginalRequestAborted { get; }
+
+        //whether the server aborted the request via HttpContext.Abort()
+        public bool Aborted { get; private set; }
+
+        public CancellationToken AppStopped { get; }
+
+        //whether the max timeout that stands in for a missing request timeout has fired
+        public bool MaxTimeoutReached => _maxTimeout?.IsCancellationRequested is true;
+
+        public CancellationToken RequestAborted
+        {
+            get => _requestAborted;
+            set
+            {
+                //UseRequestTimeouts() adds its feature before setting this token. after UseX402(), its timeout is invisible to the settlement check, so a
+                //handler that swallows it would have a cut-short response charged. throws only once, so its finally can still restore the token.
+                if (!_timeoutFeatureSeen && _ctx.Features.Get<IHttpRequestTimeoutFeature>() is not null)
+                {
+                    _timeoutFeatureSeen = true;
+
+                    throw new InvalidOperationException("x402 requires UseRequestTimeouts() to be called before UseX402()!");
+                }
+
+                _requestAborted = value;
+            }
+        }
+
+        //replaces the request lifetime feature until disposed
+        public PaidRequestLifetimeFeature(HttpContext ctx, int maxTimeoutSeconds)
+        {
+            _ctx = ctx;
+            _original = ctx.Features.Get<IHttpRequestLifetimeFeature>();
+            OriginalRequestAborted = ctx.RequestAborted;
+            AppStopped = ctx.RequestServices.GetRequiredService<IHostApplicationLifetime>().ApplicationStopped;
+
+            var timeoutFeature = ctx.Features.Get<IHttpRequestTimeoutFeature>();
+            _timeoutFeatureSeen = timeoutFeature is not null;
+            var requestTimeout = timeoutFeature?.RequestTimeoutToken ?? CancellationToken.None;
+
+            //a disconnect no longer stops the handler, so without a request timeout, the max timeout advertised to buyers bounds it
+            if (!requestTimeout.CanBeCanceled && maxTimeoutSeconds > 0)
+            {
+                _maxTimeout = new(TimeSpan.FromMilliseconds(Math.Min(maxTimeoutSeconds * 1000L, uint.MaxValue - 1L)));
+                requestTimeout = _maxTimeout.Token;
+            }
+
+            _cts = requestTimeout.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(AppStopped, requestTimeout) : null;
+            RequestAborted = _cts?.Token ?? AppStopped;
+            ctx.Features.Set<IHttpRequestLifetimeFeature>(this);
+        }
+
+        public void Abort()
+        {
+            Aborted = true;
+            _original?.Abort();
+        }
+
+        public void Dispose()
+        {
+            _ctx.Features.Set(_original);
+            _cts?.Dispose();
+            _maxTimeout?.Dispose();
+        }
     }
 }

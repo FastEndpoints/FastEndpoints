@@ -15,6 +15,7 @@ public class ReflectionGenerator : IIncrementalGenerator
     const string ConditionArgument = "Condition";
     const string DontInjectAttribute = "FastEndpoints.DontInjectAttribute";
     const string IEnumerable = "System.Collections.IEnumerable";
+    const string IFormatProvider = "System.IFormatProvider";
     const string IParsable = "System.IParsable`1";
     const string JsonIgnoreAttribute = "System.Text.Json.Serialization.JsonIgnoreAttribute";
     const string KeyedServiceAttribute = "FastEndpoints.KeyedServiceAttribute";
@@ -282,6 +283,7 @@ public class ReflectionGenerator : IIncrementalGenerator
                 return;
 
             bool? isParsable = null;
+            var implementsIParsable = false;
 
             foreach (var ifc in type.AllInterfaces)
             {
@@ -303,7 +305,15 @@ public class ReflectionGenerator : IIncrementalGenerator
                 }
 
                 if (ifc.HasMetadataName(IParsable))
-                    isParsable = true;
+                    implementsIParsable = true;
+            }
+
+            //same choice as the runtime binder: only the type's own public TryParse methods count (no FlattenHierarchy),
+            //and the IFormatProvider overload (called with the invariant culture) wins over TryParse(string, out T)
+            foreach (var member in type.GetMembers("TryParse"))
+            {
+                if (member is IMethodSymbol method && TryParseOverload(method, type) is { } withProvider)
+                    isParsable = withProvider || isParsable is true;
             }
 
             var properties = new List<PropModel>();
@@ -321,19 +331,6 @@ public class ReflectionGenerator : IIncrementalGenerator
                 {
                     switch (member)
                     {
-                        // ReSharper disable MergeIntoPattern
-                        case IMethodSymbol method when method.Name == "TryParse" &&
-                                                       method.DeclaredAccessibility == Accessibility.Public &&
-                                                       method.IsStatic &&
-                                                       method.ReturnType is { SpecialType: SpecialType.System_Boolean } &&
-                                                       method.Parameters is { Length: 2 } args &&
-                                                       args[0] is { Type.SpecialType: SpecialType.System_String } &&
-                                                       args[1] is { RefKind: RefKind.Out, Type.Name: var outTypeName } &&
-                                                       outTypeName == currentSymbol.Name: // ReSharper enable MergeIntoPattern
-                            isParsable = false;
-
-                            break;
-
                         case IPropertySymbol { IsStatic: false, IsIndexer: false } prop:
                             if (prop.DeclaredAccessibility != Accessibility.Public)
                                 break;
@@ -361,6 +358,10 @@ public class ReflectionGenerator : IIncrementalGenerator
                     }
                 }
             }
+
+            //no TryParse of its own (e.g. inherited from a generic base): the IParsable<T> provider overload is still called through the type.
+            //unlike the runtime binder, which doesn't see inherited statics.
+            isParsable ??= implementsIParsable ? true : null;
 
             //ObjectFactory is skipped for the endpoint class (only walked for property injection support), abstract and partial types,
             //and types without props or a public constructor to call. the cheap checks go first, since picking a constructor walks all members.
@@ -445,6 +446,24 @@ public class ReflectionGenerator : IIncrementalGenerator
             => type.DeclaringSyntaxReferences.Any(
                 static r => r.GetSyntax() is TypeDeclarationSyntax t &&
                             t.Modifiers.Any(SyntaxKind.PartialKeyword));
+
+        //true for a public static bool TryParse(string, IFormatProvider, out T), false for TryParse(string, out T), otherwise null
+        static bool? TryParseOverload(IMethodSymbol method, ITypeSymbol type)
+        {
+            if (method.DeclaredAccessibility != Accessibility.Public ||
+                !method.IsStatic ||
+                method.ReturnType.SpecialType != SpecialType.System_Boolean ||
+                method.Parameters is not { Length: 2 or 3 } args ||
+                args[0].Type.SpecialType != SpecialType.System_String ||
+                args[args.Length - 1].RefKind != RefKind.Out ||
+                !SymbolEqualityComparer.Default.Equals(args[args.Length - 1].Type, type))
+                return null;
+
+            if (args.Length == 2)
+                return false;
+
+            return args[1].Type.HasMetadataName(IFormatProvider) ? true : null;
+        }
 
         //props with [DontInject] are skipped. so are props with [JsonIgnore], mirroring the runtime BindableProps() check, which only skips
         //JsonIgnoreCondition.Always (the default condition) and only looks at the most derived [JsonIgnore].

@@ -136,20 +136,21 @@ static class BinderExtensions
                 if (type == Types.Uri)
                     return input => new(Uri.TryCreate(input, UriKind.Absolute, out var res), res);
 
+                // prefer the IFormatProvider overload so values parse with the invariant culture instead of the current (request) culture.
+                // the generated value parsers in ReflectionGenerator make the same choice.
                 var tryParseMethod = type.GetMethod(
                     "TryParse",
                     BindingFlags.Public | BindingFlags.Static,
-                    [Types.String, type.MakeByRefType()]);
+                    [Types.String, Types.IFormatProvider, type.MakeByRefType()]);
 
-                var isIParseable = false;
+                var isIParseable = tryParseMethod?.ReturnType == Types.Bool;
 
-                if (tryParseMethod is null)
+                if (!isIParseable)
                 {
                     tryParseMethod = type.GetMethod(
                         "TryParse",
                         BindingFlags.Public | BindingFlags.Static,
-                        [Types.String, Types.IFormatProvider, type.MakeByRefType()]);
-                    isIParseable = tryParseMethod is not null;
+                        [Types.String, type.MakeByRefType()]);
                 }
 
                 if (tryParseMethod == null || tryParseMethod.ReturnType != Types.Bool)
@@ -183,7 +184,7 @@ static class BinderExtensions
                                        ? Expression.Call(
                                            tryParseMethod,
                                            castToString,
-                                           Expression.Constant(null, CultureInfo.InvariantCulture.GetType()),
+                                           Expression.Constant(CultureInfo.InvariantCulture, Types.IFormatProvider),
                                            resultVar)
                                        : Expression.Call(tryParseMethod, castToString, resultVar);
 

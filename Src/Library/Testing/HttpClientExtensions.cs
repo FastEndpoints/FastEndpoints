@@ -1078,7 +1078,8 @@ public static class HttpClientExtensions
 
         static string? TryGetParsableString(object value, Type type)
         {
-            var stringValue = value.ToString();
+            //the server parses with the invariant culture (see BinderExtensions.ValueParser), so format the same way
+            var stringValue = value is IFormattable f ? f.ToString(null, CultureInfo.InvariantCulture) : value.ToString();
 
             if (stringValue is null || stringValue == type.ToString())
                 return null;

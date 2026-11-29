@@ -132,6 +132,33 @@ public class HttpClientExtensionsTests
     }
 
     [Fact]
+    public void GetTestUrlForFormatsParsableQueryParamWithInvariantCulture()
+    {
+        var original = System.Globalization.CultureInfo.CurrentCulture;
+
+        try
+        {
+            //NFloat counts as a complex type, so it's formatted via its own string conversion and not the built-in invariant formats.
+            //in de-DE, a culture-sensitive "1,5" would be read by the invariant server-side parser as 15.
+            System.Globalization.CultureInfo.CurrentCulture = new("de-DE");
+
+            MockHttpMessageHandler mockHttp = new();
+            var http = mockHttp.ToHttpClient();
+            http.BaseAddress = new("http://localhost");
+
+            IEndpoint.SetTestUrl(typeof(NFloatQueryParamEndpoint), NullParamRoute);
+
+            var testUrl = http.GetTestUrlFor<NFloatQueryParamEndpoint>(new NFloatQueryParamRequest { QueryParam = new(1.5) });
+
+            testUrl.ShouldBe($"{NullParamRoute}?{nameof(NFloatQueryParamRequest.QueryParam)}=1.5");
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = original;
+        }
+    }
+
+    [Fact]
     public void GetTestUrlForUrlEncodesRouteParamValues()
     {
         MockHttpMessageHandler mockHttp = new();
@@ -372,6 +399,14 @@ file class AlternativeDateTimeParamRequest
 {
     [QueryParam]
     public DateTime? QueryParam { get; set; }
+}
+
+file class NFloatQueryParamEndpoint : Endpoint<NFloatQueryParamRequest>;
+
+file class NFloatQueryParamRequest
+{
+    [QueryParam]
+    public System.Runtime.InteropServices.NFloat QueryParam { get; set; }
 }
 
 file class NestedShapeEndpoint : Endpoint<NestedShapeRequest>;

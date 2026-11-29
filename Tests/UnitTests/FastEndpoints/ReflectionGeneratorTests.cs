@@ -893,6 +893,147 @@ public class ReflectionGeneratorTests
     }
 
     [Fact]
+    public void value_parsers_prefer_the_format_provider_overload_with_the_invariant_culture()
+    {
+        const string source =
+            """
+            using System;
+            using System.Globalization;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using FastEndpoints;
+
+            namespace MyApp;
+
+            public sealed class ProviderProbe : IParsable<ProviderProbe>
+            {
+                public string Provider { get; init; } = default!;
+
+                public override string ToString() => Provider;
+
+                //declared before the 2-arg overload, so the choice can't depend on declaration order (decimal etc. cover the other order)
+                public static bool TryParse(string? s, IFormatProvider? provider, out ProviderProbe result)
+                {
+                    result = new() { Provider = ReferenceEquals(provider, CultureInfo.InvariantCulture) ? "invariant" : provider?.ToString() ?? "null" };
+
+                    return true;
+                }
+
+                public static bool TryParse(string? s, out ProviderProbe result)
+                {
+                    result = new() { Provider = "none" };
+
+                    return true;
+                }
+
+                public static ProviderProbe Parse(string s, IFormatProvider? provider)
+                    => TryParse(s, provider, out var result) ? result : throw new FormatException();
+            }
+
+            public class MyRequest
+            {
+                public decimal Amount { get; set; }
+                public double Rate { get; set; }
+                public DateOnly Day { get; set; }
+                public bool Flag { get; set; }
+                public ProviderProbe Probe { get; set; } = default!;
+            }
+
+            public class MyEndpoint : Endpoint<MyRequest>
+            {
+                public override Task HandleAsync(MyRequest req, CancellationToken ct) => Task.CompletedTask;
+            }
+            """;
+
+        var result = Run(source);
+
+        AssertCompiles(result);
+
+        var (assembly, cache) = LoadAndRegister(result);
+        var original = System.Globalization.CultureInfo.CurrentCulture;
+
+        try
+        {
+            // '.' is the group separator in de-DE, so a culture-sensitive parse turns 1.5 into 15
+            System.Globalization.CultureInfo.CurrentCulture = new("de-DE");
+
+            Parse(typeof(decimal), "1.5").ShouldBe(1.5m);
+            Parse(typeof(double), "2.25").ShouldBe(2.25d);
+            Parse(typeof(DateOnly), "03/04/2024").ShouldBe(new DateOnly(2024, 3, 4));
+            Parse(typeof(bool), "true").ShouldBe(true); // bool only has a public TryParse(string, out bool)
+            Parse(assembly.GetType("MyApp.ProviderProbe")!, "x")!.ToString().ShouldBe("invariant");
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = original;
+        }
+
+        object? Parse(Type type, string input)
+        {
+            var res = cache[type].ValueParser!(input);
+            res.IsSuccess.ShouldBeTrue();
+
+            return res.Value;
+        }
+    }
+
+    [Fact]
+    public void try_parse_overloads_inherited_from_a_base_class_are_not_used()
+    {
+        const string source =
+            """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using FastEndpoints;
+
+            namespace MyApp;
+
+            public class BaseId
+            {
+                public static bool TryParse(string? s, IFormatProvider? provider, out BaseId result)
+                {
+                    result = new();
+
+                    return true;
+                }
+            }
+
+            public class DerivedId : BaseId
+            {
+                public static bool TryParse(string? s, out DerivedId result)
+                {
+                    result = new();
+
+                    return true;
+                }
+            }
+
+            public class MyRequest
+            {
+                public DerivedId Id { get; set; } = default!;
+            }
+
+            public class MyEndpoint : Endpoint<MyRequest>
+            {
+                public override Task HandleAsync(MyRequest req, CancellationToken ct) => Task.CompletedTask;
+            }
+            """;
+
+        var result = Run(source);
+
+        AssertCompiles(result);
+
+        //the runtime binder only sees the type's own TryParse (no FlattenHierarchy), so the generated parser must not pick the base's provider overload
+        var (assembly, cache) = LoadAndRegister(result);
+        var derivedType = assembly.GetType("MyApp.DerivedId")!;
+        var res = cache[derivedType].ValueParser!("x");
+
+        res.IsSuccess.ShouldBeTrue();
+        res.Value.ShouldBeOfType(derivedType);
+    }
+
+    [Fact]
     public void hidden_endpoint_service_property_with_a_different_type_registers_the_most_derived_declaration()
     {
         const string source =
@@ -1627,7 +1768,7 @@ public class ReflectionGeneratorTests
                         _t4,
                         new()
                         {
-                            ValueParser = input => new(t4.TryParse(input, out var result), result),
+                            ValueParser = input => new(t4.TryParse(input, global::System.Globalization.CultureInfo.InvariantCulture, out var result), result),
                         });
                     // global::TestApp.PropertylessEndpoint
                     var _t5 = typeof(t5);

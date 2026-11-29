@@ -58,7 +58,7 @@ The source generators re-check the classes in your project each time you type in
 
 With `GenerateSerializerContexts` enabled, common properties like `Guid`, `DateTime` or `IFormFile`, and endpoints using `EmptyRequest`/`EmptyResponse`, no longer make the generator scan your referenced projects and NuGet packages. If your DTOs live in the main project and only use such common types, the generator now skips that work on every regeneration, and the up-to-date check on later builds gets faster too. When DTOs from other projects or packages are actually needed, both lookups now run in parallel.
 
-If a DTO from another project or package has the same name as one of these common types (for example your own `Results` or `Stream` class), refer to it with its namespace (`Contracts.Results`) or a `using` alias, so the generator doesn't take it for the built-in type.
+⚠️ If a DTO from another project or package has the same name as one of these common types (for example your own `Results` or `Stream` class), refer to it with its namespace (`Contracts.Results`) or a `using` alias, so the generator doesn't take it for the built-in type.
 
 </details>
 
@@ -71,7 +71,7 @@ c.Serializer.Options.AddSerializerContextsFromMyCoolApp();
 c.Binding.ReflectionCache.AddFromMyCoolApp();
 ```
 
-If your assembly name contains characters like `.`, `_` or `-`, or you set a `<RootNamespace>` or `<AssemblyName>` that differs from the project file name, update the method call after rebuilding.
+⚠️ If your assembly name contains characters like `.`, `_` or `-`, or you set a `<RootNamespace>` or `<AssemblyName>` that differs from the project file name, update the method call after rebuilding.
 
 </details>
 
@@ -89,11 +89,19 @@ See the [configuration settings documentation](https://fast-endpoints.com/docs/c
 
 ## Fixes 🪲
 
+<details><summary>Numbers and dates from route, query, form, header, cookie and claim values were parsed with the current culture</summary>
+
+If your app used `UseRequestLocalization()`, or ran on a server with a locale like `de-DE` (where `.` is the thousands separator), a request like `?amount=1.5` silently bound as `15`, and a date like `03/04/2024` could swap day and month. These values are now always parsed with the invariant culture, the same as JSON bodies and ASP.NET Core minimal APIs, in both JIT and Native AOT builds. If your own types have a `TryParse(string, IFormatProvider, out T)` method, it's now preferred over `TryParse(string, out T)` and always receives `CultureInfo.InvariantCulture`.
+
+⚠️ If your clients deliberately send locale-formatted values, switch them to invariant format (`1.5`, `2024-03-04`). Such values don't always fail: `1,5` now binds as `15` (the comma is read as a thousands separator) and `04.03.2024` binds as April 3rd. If you really need locale-specific parsing for a type, register your own parser with `c.Binding.ValueParserFor<T>(...)`. See the [model binding documentation](https://fast-endpoints.com/docs/model-binding#culture) for details.
+
+</details>
+
 <details><summary>Endpoints requiring x402 payment ran for free when exposed as MCP tools or A2A skills</summary>
 
 Payment is checked by the `UseX402()` middleware, but MCP and A2A calls run the endpoint without going through the HTTP pipeline. So an endpoint with `RequirePayment(...)` that was also exposed with `McpTool(...)` or `A2ASkill(...)` handed out its content to agents without asking for payment. Endpoints that require payment now refuse to run unless `UseX402()` handled the request, so MCP and A2A calls to them fail with an error and the handler doesn't run. Paying for endpoints over MCP or A2A isn't supported yet.
 
-The same check throws an exception if `UseX402()` is missing or doesn't run between routing and the endpoint, instead of silently serving paid endpoints for free. See the [x402 payments documentation](https://fast-endpoints.com/docs/x402-payments) for details.
+⚠️ The same check throws an exception if `UseX402()` is missing or doesn't run between routing and the endpoint, instead of silently serving paid endpoints for free. See the [x402 payments documentation](https://fast-endpoints.com/docs/x402-payments) for details.
 
 </details>
 
@@ -103,7 +111,7 @@ The same check throws an exception if `UseX402()` is missing or doesn't run betw
 
 Audience validation is now on whenever `ValidAudience`, `ValidAudiences` or `Audience` is set, and issuer validation is on whenever `ValidIssuer` or `ValidIssuers` is set. If nothing is set, neither is validated, same as before.
 
-If you set any of these values but your tokens carry a different or missing `aud`/`iss`, those requests will now get a 401 response. Make sure the tokens you issue match what you configured.
+⚠️ If you set any of these values but your tokens carry a different or missing `aud`/`iss`, those requests will now get a 401 response. Make sure the tokens you issue match what you configured.
 
 </details>
 
@@ -111,7 +119,9 @@ If you set any of these values but your tokens carry a different or missing `aud
 
 If you stopped reading a server stream early (with `break` or an exception inside the `await foreach`), the call was never cancelled, so the handler on the server kept running for a client that had stopped listening until the host shut down. The same happened with client streams when your item stream threw partway through or an item failed to send. Each of these leaked a handler, its DI scope and an HTTP/2 stream.
 
-Both now cancel the call on the server, the same way duplex streams already did, so a handler's cancellation token fires when the client stops reading or its item stream fails. The cancellation token passed to a client stream's `RemoteExecuteAsync()` is now also passed to the item stream, so cancelling it no longer waits for the item stream to produce its next item. A server stream call now also starts when you begin enumerating the results, rather than when `RemoteExecuteAsync()` is called, and each enumeration starts a new call.
+Both now cancel the call on the server, the same way duplex streams already did, so a handler's cancellation token fires when the client stops reading or its item stream fails. The cancellation token passed to a client stream's `RemoteExecuteAsync()` is now also passed to the item stream, so cancelling it no longer waits for the item stream to produce its next item.
+
+⚠️ A server stream call now starts when you begin enumerating the results, rather than when `RemoteExecuteAsync()` is called, and each enumeration starts a new call. If you enumerate the same results more than once, each time makes a separate call to the server.
 
 </details>
 
@@ -119,7 +129,7 @@ Both now cancel the call on the server, the same way duplex streams already did,
 
 If an endpoint with `EnableAntiforgery()` used a request DTO that implements `IPlainTextRequest` (such as `PlainTextRequest`), a request sent as `text/plain`, with any other non-form content type, or with none at all skipped token validation, but the body was still bound and the handler still ran. A cross-site page could exploit that with a plain HTML form using `enctype="text/plain"`. These endpoints are now always validated, whatever the content type.
 
-A plain-text body can't carry the token as a form field, so clients of these endpoints must send it in the antiforgery header (`RequestVerificationToken` by default). Requests without a valid token now get a 400 response.
+⚠️ A plain-text body can't carry the token as a form field, so clients of these endpoints must send it in the antiforgery header (`RequestVerificationToken` by default). Requests without a valid token now get a 400 response.
 
 </details>
 
@@ -127,7 +137,7 @@ A plain-text body can't carry the token as a form field, so clients of these end
 
 On endpoints with `EnableAntiforgery()`, a request sent as `application/x-www-form-urlencoded; charset=utf-8` (or with any other parameters on that content type) skipped token validation, while the form was still bound and the handler still ran. That let cross-site requests through without a token. The same happened for types you listed in `UseAntiforgeryFE(additionalContentTypes: ...)`, so `application/json` didn't cover the common `application/json; charset=utf-8`. The middleware now compares the media type itself and ignores its parameters, both on the request and in your `additionalContentTypes` list, so listing either `application/json` or `application/json; charset=utf-8` covers both, plus any other parameters. Related types such as `application/problem+json` still need to be listed separately.
 
-If you have clients that post such requests without an antiforgery token, they will now get a 400 response and need to send a valid token.
+⚠️ If you have clients that post such requests without an antiforgery token, they will now get a 400 response and need to send a valid token.
 
 </details>
 
@@ -141,9 +151,9 @@ If you wrote `this.AccessControl(...)` or `base.AccessControl(...)` instead of a
 
 Permissions you add yourself to a partial `Allow` class were silently left out of `AllCodes()`, `AllNames()`, `CodesFor()`, `PermissionCodeFor()` and the other lookup methods when the class part wasn't marked `static`, the field was typed `String` instead of `string`, or one line declared several constants (`public const string A = "1", B = "2";`). They're all included again, as they were before v8.2. Partial permission properties typed `String` also get their generated implementation now instead of failing with CS9248. Names that need escaping no longer break the build either, like a partial property called `@class`, or a `static readonly` field called `permNames` or `permCodes`.
 
-If two of your hand-written constants share the same code, the one that used to be skipped is now checked too, so the build may start reporting `FEAC001` for them.
+⚠️ If two of your hand-written constants share the same code, the one that used to be skipped is now checked too, so the build may start reporting `FEAC001` for them.
 
-Partial permission properties now get the same code as an `AccessControl()` call with the same name. This only changes the code of properties whose names contain consecutive underscores or non-ASCII letters (like `Foo__Bar` or `Café`). If you've stored codes for such properties in claims or a database, re-issue them, or keep the old code with a `const` field instead of the partial property.
+⚠️ Partial permission properties now get the same code as an `AccessControl()` call with the same name. This only changes the code of properties whose names contain consecutive underscores or non-ASCII letters (like `Foo__Bar` or `Café`). If you've stored codes for such properties in claims or a database, re-issue them, or keep the old code with a `const` field instead of the partial property.
 
 </details>
 
@@ -168,7 +178,7 @@ The source generators now handle a number of situations that used to produce cod
 - `AccessControl()` calls inside `if` blocks or lambdas are no longer skipped. Permission descriptions containing `<`, `>` or `&` no longer produce invalid XML docs.
 - A static class named `Allow` nested inside another class in your `{AssemblyName}.Auth` namespace is no longer mixed into the generated `Allow` class, where its constants showed up in the permission lookups and its other fields broke the build.
 - `[RegisterService<T>(...)]` no longer crashes the generator when you write the lifetime as `Scoped` via `using static`. It now also works on record classes and with the fully qualified attribute name.
-- If several classes use `[RegisterService<T>(...)]` for the same service with the same lifetime, `RegisterServicesFrom*()` now always adds them sorted by their full type name. Before, the order depended on the order of your source files, so the implementation you got when resolving a single instance could change when files were added or renamed. If you rely on a specific one winning, remove the attribute from the others.
+- ⚠️ If several classes use `[RegisterService<T>(...)]` for the same service with the same lifetime, `RegisterServicesFrom*()` now always adds them sorted by their full type name. Before, the order depended on the order of your source files, so the implementation you got when resolving a single instance could change when files were added or renamed. If you rely on a specific one winning, remove the attribute from the others.
 - `GenericProcessorTypes` now compiles in projects without implicit usings and in projects with generic endpoint classes. It also covers endpoints without a request DTO, and skips DTOs that don't satisfy an open generic processor's constraints (such as `where TRequest : IHasTenant` or `where TResponse : IResult<TRequest>`). Post-processors are only paired with request/response types your endpoints actually use, which keeps the generated file small in large projects. `GenericProcessorTypes.All` is now also generated (as an empty list) when there are no open generic processors, so `AddFastEndpoints(DiscoveredTypes.All, GenericProcessorTypes.All)` keeps compiling when you remove your last one.
 - Handlers, validators and other discovered types declared as `record`s are now included in `DiscoveredTypes`. Open generic pre/post-processors declared as `record`s are now included in `GenericProcessorTypes`, so they work in Native AOT apps too.
 - Assembly names with a segment that starts with a digit or is a C# keyword (like `2FA.Api`) now produce a valid namespace (`_2FA.Api`). This also applies to the serializer context generator.
@@ -198,7 +208,7 @@ In Native AOT apps, `UseDefaultExceptionHandler()` sent a 500 response with no b
 
 The 3-character codes generated for permissions were upper-cased with the current culture. On a machine with a Turkish or Azerbaijani culture an `i` became `İ`, so a code could contain a non-ASCII letter, and the codes generated at build time by the source generator could differ from the ones computed at runtime if the two machines used different cultures. Both now use invariant casing, so the codes are always `A-Z0-9`.
 
-If your app was built or run under a Turkish or Azerbaijani culture, any permission codes containing `İ` will now contain `I` instead. Re-issue any such codes you have stored (for example in a database or in issued tokens).
+⚠️ If your app was built or run under a Turkish or Azerbaijani culture, any permission codes containing `İ` will now contain `I` instead. Re-issue any such codes you have stored (for example in a database or in issued tokens).
 
 </details>
 

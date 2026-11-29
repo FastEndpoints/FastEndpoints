@@ -17,8 +17,16 @@ sealed class ClientStreamCommandExecutor<TCommand, TResult>(ChannelBase channel,
         // disposing a call that hasn't completed (the command stream or a write failed) cancels it on the server.
         using var call = Invoker.AsyncClientStreamingCall(Method, null, opts);
 
-        await foreach (var command in commands.WithCancellation(opts.CancellationToken))
-            await call.RequestStream.WriteAsync(command, opts.CancellationToken);
+        try
+        {
+            await foreach (var command in commands.WithCancellation(opts.CancellationToken))
+                await call.RequestStream.WriteAsync(command, opts.CancellationToken);
+        }
+        catch (OperationCanceledException) when (opts.CancellationToken.IsCancellationRequested)
+        {
+            // the command stream stopped on the caller's cancellation. the call reports it the same way as the other rpc types.
+            return await call.ResponseAsync;
+        }
 
         await call.RequestStream.CompleteAsync();
 

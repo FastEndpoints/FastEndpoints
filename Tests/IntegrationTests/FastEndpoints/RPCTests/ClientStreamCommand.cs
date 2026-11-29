@@ -1,4 +1,5 @@
 ﻿using System.Runtime.CompilerServices;
+using Grpc.Core;
 using TestCases;
 using TestCases.ClientStreamingTest;
 
@@ -57,8 +58,10 @@ public class ClientStreamCommand(Sut f) : RpcTestBase(f)
         var trackingId = Guid.NewGuid().ToString();
 
         //fails the test instead of hanging it if the cancellation doesn't reach the command stream
-        await Should.ThrowAsync<OperationCanceledException>(
-            () => WaitingStream().RemoteExecuteAsync<CurrentPosition, ProgressReport>(cts.Token).WaitAsync(TimeSpan.FromSeconds(10)));
+        var ex = await Should.ThrowAsync<RpcException>(
+                     () => WaitingStream().RemoteExecuteAsync<CurrentPosition, ProgressReport>(cts.Token).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        ex.StatusCode.ShouldBe(StatusCode.Cancelled);
 
         await StreamHandlerTracker.WhenEnded(trackingId).WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
 

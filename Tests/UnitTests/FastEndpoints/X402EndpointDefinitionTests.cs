@@ -26,7 +26,7 @@ public class X402EndpointDefinitionTests
     [Fact]
     public async Task PaidEndpointThrowsWithoutX402Middleware()
     {
-        var ep = Factory.Create<X402PaidEndpoint>();
+        var ep = Factory.Create<X402PaidEndpoint>(ctx => ctx.AddTestServices(s => s.AddSingleton(typeof(IRequestBinder<>), typeof(RequestBinder<>))));
 
         var ex = await Should.ThrowAsync<InvalidOperationException>(() => ep.ExecAsync(TestContext.Current.CancellationToken));
 

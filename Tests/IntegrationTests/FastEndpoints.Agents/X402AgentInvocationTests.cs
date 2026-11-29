@@ -59,6 +59,20 @@ public class X402AgentInvocationTests
         provider.GetRequiredService<HandlerProbe>().Runs.ShouldBe(0);
     }
 
+    [Fact]
+    public async Task Agent_invocation_of_paid_endpoint_faults_on_x402_guard()
+    {
+        using var provider = BuildServices(s => s.AddMcp(), _ => { });
+        var def = provider.GetRequiredService<EndpointData>().Found.Single(d => d.EndpointType == typeof(PaidEndpoint));
+
+        var result = await provider.GetRequiredService<EndpointInvoker>()
+                                   .InvokeAsync(def, JsonSerializer.SerializeToElement(new { Value = "ping" }), BuildPrincipal(), CancellationToken.None);
+
+        result.Status.ShouldBe(InvocationStatus.Faulted);
+        result.Exception.ShouldBeOfType<InvalidOperationException>().Message.ShouldStartWith("x402 payment middleware did not cover this request.");
+        provider.GetRequiredService<HandlerProbe>().Runs.ShouldBe(0);
+    }
+
     static ServiceProvider BuildServices(Action<IServiceCollection> addAgents, Action<EndpointDefinition> expose)
     {
         Factory.RegisterTestServices(

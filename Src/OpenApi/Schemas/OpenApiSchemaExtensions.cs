@@ -322,7 +322,7 @@ static partial class OperationSchemaHelpers
         return null;
     }
 
-    static List<JsonNode>? CloneJsonNodeList(IList<JsonNode>? nodes)
+    internal static List<JsonNode>? CloneJsonNodeList(IList<JsonNode>? nodes)
     {
         if (nodes is null)
             return null;
@@ -358,7 +358,7 @@ static class OpenApiSchemaReferenceExtensions
         => new(refId)
         {
             Description = schemaRef.Reference.Description,
-            Examples = schemaRef.Reference.Examples?.Select(e => e?.DeepClone()!).ToList()
+            Examples = OperationSchemaHelpers.CloneJsonNodeList(schemaRef.Reference.Examples)
         };
 
     /// <summary>
@@ -367,13 +367,16 @@ static class OpenApiSchemaReferenceExtensions
     /// </summary>
     internal static void KeepReferenceAnnotations(this OpenApiSchema concrete, IOpenApiSchema? source)
     {
-        if (source is not OpenApiSchemaReference { Reference: var annotations })
-            return;
+        if (source is OpenApiSchemaReference { Reference: var annotations })
+            concrete.ApplyPropertyAnnotations(annotations.Description, annotations.Examples);
+    }
 
-        if (annotations.Description is { Length: > 0 } description)
+    internal static void ApplyPropertyAnnotations(this OpenApiSchema concrete, string? description, IList<JsonNode>? examples)
+    {
+        if (description is { Length: > 0 })
             concrete.Description = description;
 
-        if (annotations.Examples is { Count: > 0 })
-            concrete.Examples = annotations.Examples.Select(e => e?.DeepClone()!).ToList();
+        if (examples is { Count: > 0 })
+            concrete.Examples = OperationSchemaHelpers.CloneJsonNodeList(examples);
     }
 }

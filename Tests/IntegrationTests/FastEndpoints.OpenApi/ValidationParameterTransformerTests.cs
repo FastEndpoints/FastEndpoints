@@ -45,7 +45,7 @@ public class ValidationParameterTransformerTests(Fixture App) : TestBase<Fixture
         (client["required"]?.GetValue<bool>() ?? false).ShouldBeFalse();
         client["schema"]!["minLength"]!.GetValue<int>().ShouldBe(2);
 
-        var requestSchema = ResolveSchema(doc, operation["requestBody"]!["content"]!["application/json"]!["schema"]!);
+        var requestSchema = doc.ResolveSchema(operation["requestBody"]!["content"]!["application/json"]!["schema"]!);
         requestSchema["properties"]!["bodyValue"]!["minLength"]!.GetValue<int>().ShouldBe(5);
         requestSchema["properties"]!["search"].ShouldBeNull();
         requestSchema["properties"]!["client"].ShouldBeNull();
@@ -64,18 +64,6 @@ public class ValidationParameterTransformerTests(Fixture App) : TestBase<Fixture
 
     static JsonNode Param(JsonNode[] parameters, string name, string location)
         => parameters.Single(p => p["name"]!.GetValue<string>() == name && p["in"]!.GetValue<string>() == location);
-
-    static JsonNode ResolveSchema(JsonNode document, JsonNode schema)
-    {
-        var refValue = schema["$ref"]?.GetValue<string>();
-
-        if (refValue is null)
-            return schema;
-
-        var schemaKey = refValue[(refValue.LastIndexOf('/') + 1)..];
-
-        return document["components"]!["schemas"]![schemaKey]!;
-    }
 }
 
 static file class JsonNodeTestExtensions

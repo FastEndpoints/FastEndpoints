@@ -1,11 +1,6 @@
 using System.Net;
 using FastEndpoints;
-using FastEndpoints.OpenApi;
 using FluentValidation;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace OpenApi;
 
@@ -15,69 +10,38 @@ public class ConditionalParameterValidationTests
     [Fact]
     public async Task conditional_scalar_constraints_preserve_unconditional_components_and_runtime_behavior()
     {
-        var previousRoutePrefix = Config.EpOpts.RoutePrefix;
-        var previousFilter = Config.EpOpts.Filter;
-        var previousConfigurator = Config.EpOpts.Configurator;
+        using var hostScope = new RequestHostScope();
+        await using var app = RequestHost.Build(type => type == typeof(QueryEndpoint) || type == typeof(BodyEndpoint));
+        using var client = await RequestHost.StartAsync(app);
 
-        try
+        await foreach (var document in RequestHost.FetchDocumentTwiceAsync(client))
         {
-            using var globalState = new HostGlobalStateScope();
-            Config.EpOpts.RoutePrefix = null;
-            Config.EpOpts.Filter = null;
-            Config.EpOpts.Configurator = null;
-            var builder = WebApplication.CreateBuilder();
-            builder.WebHost.UseTestServer();
-            builder.Services.AddFastEndpoints(o =>
-            {
-                o.DisableAutoDiscovery = true;
-                o.Assemblies = [typeof(ConditionalParameterValidationTests).Assembly];
-                o.Filter = type => type == typeof(QueryEndpoint) || type == typeof(BodyEndpoint);
-            });
-            builder.Services.OpenApiDocument(o => o.DocumentName = "v1");
+            var parameters = document["paths"]!["/conditional-validation"]!["get"]!["parameters"]!.AsArray().OfType<JsonNode>();
+            var querySchemas = parameters.ToDictionary(p => p["name"]!.GetValue<string>(), p => p["schema"]!);
+            AssertSchemas(querySchemas);
 
-            await using var app = builder.Build();
-            app.UseFastEndpoints();
-            app.MapOpenApi();
-            await app.StartAsync();
-            using var client = app.GetTestClient();
-
-            for (var generation = 0; generation < 2; generation++)
-            {
-                var document = JsonNode.Parse(await client.GetStringAsync("/openapi/v1.json"))!;
-                var parameters = document["paths"]!["/conditional-validation"]!["get"]!["parameters"]!.AsArray().OfType<JsonNode>();
-                var querySchemas = parameters.ToDictionary(p => p["name"]!.GetValue<string>(), p => p["schema"]!);
-                AssertSchemas(querySchemas);
-
-                var body = document["paths"]!["/conditional-validation"]!["post"]!["requestBody"]!["content"]!["application/json"]!["schema"]!;
-                if (body["$ref"]?.GetValue<string>() is { } reference)
-                    body = document["components"]!["schemas"]![reference.Split('/')[^1]]!;
-                AssertSchemas(body["properties"]!.AsObject().ToDictionary(p => p.Key, p => p.Value!));
-            }
-
-            const string invalidValues = "name=x&pattern=1&comparison=0&inclusive=0&exclusive=0&email=x&mixed=x&current=x&shared=x&asyncName=x";
-            using (var response = await client.GetAsync($"/conditional-validation?enabled=false&{invalidValues}"))
-                response.StatusCode.ShouldBe(HttpStatusCode.OK);
-
-            foreach (var value in new[] { "name=x", "pattern=1", "comparison=0", "inclusive=0", "exclusive=0", "email=x", "mixed=x", "current=x", "shared=x", "asyncName=x" })
-            {
-                using var response = await client.GetAsync($"/conditional-validation?enabled=true&{value}");
-                response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, value);
-            }
-
-            using (var response = await client.GetAsync("/conditional-validation?enabled=true&name=valid&pattern=abc&comparison=6&inclusive=6&exclusive=6&email=a@b&mixed=valid&current=valid&shared=valid&asyncName=valid"))
-                response.StatusCode.ShouldBe(HttpStatusCode.OK);
-
-            foreach (var value in new[] { "mixed=12345678901", "current=12345678901" })
-            {
-                using var response = await client.GetAsync($"/conditional-validation?enabled=false&{value}");
-                response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, value);
-            }
+            var schema = document["paths"]!["/conditional-validation"]!["post"]!["requestBody"]!["content"]!["application/json"]!["schema"]!;
+            var body = document.ResolveSchema(schema);
+            AssertSchemas(body["properties"]!.AsObject().ToDictionary(p => p.Key, p => p.Value!));
         }
-        finally
+
+        var invalidValues = new[] { "name=x", "pattern=1", "comparison=0", "inclusive=0", "exclusive=0", "email=x", "mixed=x", "current=x", "shared=x", "asyncName=x" };
+        using (var response = await client.GetAsync($"/conditional-validation?enabled=false&{string.Join('&', invalidValues)}"))
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        foreach (var value in invalidValues)
         {
-            Config.EpOpts.RoutePrefix = previousRoutePrefix;
-            Config.EpOpts.Filter = previousFilter;
-            Config.EpOpts.Configurator = previousConfigurator;
+            using var response = await client.GetAsync($"/conditional-validation?enabled=true&{value}");
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, value);
+        }
+
+        using (var response = await client.GetAsync("/conditional-validation?enabled=true&name=valid&pattern=abc&comparison=6&inclusive=6&exclusive=6&email=a@b&mixed=valid&current=valid&shared=valid&asyncName=valid"))
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        foreach (var value in new[] { "mixed=12345678901", "current=12345678901" })
+        {
+            using var response = await client.GetAsync($"/conditional-validation?enabled=false&{value}");
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, value);
         }
     }
 

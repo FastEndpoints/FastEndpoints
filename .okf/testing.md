@@ -118,7 +118,8 @@ All suites below live in `Tests/IntegrationTests/FastEndpoints.OpenApi/` (`Int.O
 | Host restoration | `HostGlobalStateScopeTests`: restore state even when the protected lifetime throws |
 
 ## OpenAPI self-hosted isolation
-- Use a nonparallel collection for temporary hosts beside the shared Web fixture. Declare `HostGlobalStateScope` before the host so async host disposal finishes before restoring `MainExtensions.HostServiceResolver`, `SerializerConfigured`, `Config.SerOpts.Options`, and `ValidatorOptions.Global.PropertyNameResolver`. Hosts executing requests also reset/restore `Config.EpOpts.RoutePrefix`, `Filter`, and `Configurator` locally (`NullableCollectionValidationTests`). Unit-host isolation: [gotchas.md](gotchas.md#testing-and-service-lifetimes).
+- Use a nonparallel collection for temporary hosts beside the shared Web fixture. For request tests, declare `using var hostScope = new RequestHostScope();` before `await using var app = RequestHost.Build(filter);` so async host disposal finishes first. Register any custom middleware before `using var client = await RequestHost.StartAsync(app);`, which calls `UseFastEndpoints()`.
+- `RequestHostScope` clears `Config.EpOpts.RoutePrefix`, `Filter` and `Configurator` and restores them after the service resolver, serializer state and validation name resolver. Use `HostGlobalStateScope` alone when endpoint settings should stay intact. Unit-host isolation is covered in [gotchas.md](gotchas.md#testing-and-service-lifetimes).
 - Use the signed `Int.OpenApi` friend boundary for typed `ValidationSchemaApplier` / `ValidationRuleCatalog.DefaultRules` access; private live-validator invocation remains reflective.
 
 ## OpenAPI snapshots

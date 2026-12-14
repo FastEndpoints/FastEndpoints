@@ -2,8 +2,6 @@ using System.Text.Json.Serialization;
 using FastEndpoints;
 using FastEndpoints.OpenApi;
 using FluentValidation;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.OpenApi;
 
 namespace OpenApi;
@@ -48,27 +46,13 @@ public class PolymorphicValidationTests
     [InlineData(true)]
     public async Task polymorphic_child_validators_preserve_mappings_and_isolate_constraints(bool useOneOf)
     {
-        var previousRoutePrefix = Config.EpOpts.RoutePrefix;
-        var previousFilter = Config.EpOpts.Filter;
-        var previousConfigurator = Config.EpOpts.Configurator;
-
-        try
-        {
-            using var globalState = new HostGlobalStateScope();
-            Config.EpOpts.RoutePrefix = null;
-            Config.EpOpts.Filter = null;
-            Config.EpOpts.Configurator = null;
-            var builder = WebApplication.CreateBuilder();
-            builder.WebHost.UseTestServer();
-            builder.Services.AddFastEndpoints(o =>
+        using var hostScope = new RequestHostScope();
+        await using var app = RequestHost.Build(
+            type => type == typeof(ValidatedEndpoint) ||
+                    type == typeof(EmptyValidatorEndpoint) ||
+                    type == typeof(PlainEndpoint),
+            o =>
             {
-                o.DisableAutoDiscovery = true;
-                o.Assemblies = [typeof(PolymorphicValidationTests).Assembly];
-                o.Filter = type => type == typeof(ValidatedEndpoint) || type == typeof(EmptyValidatorEndpoint) || type == typeof(PlainEndpoint);
-            });
-            builder.Services.OpenApiDocument(o =>
-            {
-                o.DocumentName = "v1";
                 o.UseOneOfForPolymorphism = useOneOf;
                 o.ConfigureOpenApi = options => options.AddSchemaTransformer((schema, context, _) =>
                 {
@@ -78,54 +62,41 @@ public class PolymorphicValidationTests
                     return Task.CompletedTask;
                 });
             });
+        using var client = await RequestHost.StartAsync(app);
 
-            await using var app = builder.Build();
-            app.UseFastEndpoints();
-            app.MapOpenApi();
-            await app.StartAsync();
-            using var client = app.GetTestClient();
-
-            for (var i = 0; i < 2; i++)
+        await foreach (var document in RequestHost.FetchDocumentTwiceAsync(client))
+        {
+            foreach (var path in new[] { "/polymorphic-validated", "/polymorphic-empty-validator", "/polymorphic-plain" })
             {
-                var document = JsonNode.Parse(await client.GetStringAsync("/openapi/v1.json"))!;
+                var body = document["paths"]![path]!["post"]!["requestBody"]!["content"]!["application/json"]!["schema"]!;
+                var properties = document.ResolveSchema(body)["properties"]!;
+                var field = document.ResolveSchema(properties["field"]!);
+                field["discriminator"]!["propertyName"]!.GetValue<string>().ShouldBe("type");
+                var mappings = field["discriminator"]!["mapping"]!.AsObject();
+                mappings.Count.ShouldBe(3);
+                mappings["Simple"]!.GetValue<string>().ShouldBe(mappings["simple"]!.GetValue<string>());
+                var mapping = mappings["simple"]!.GetValue<string>();
+                var derived = document.ResolveSchema(new JsonObject { ["$ref"] = mapping });
+                derived["properties"]!["name"].ShouldNotBeNull();
+                var alternatives = field[useOneOf ? "oneOf" : "anyOf"]!.AsArray();
+                // The existing oneOf conversion emits one branch per mapping key, including aliases.
+                alternatives.Count.ShouldBe(useOneOf ? 3 : 2);
+                field[useOneOf ? "anyOf" : "oneOf"].ShouldBeNull();
+                var expectedReferences = new[] { mapping, mappings["other"]!.GetValue<string>(), mapping };
+                alternatives.Select(branch => branch!["$ref"]!.GetValue<string>()).Order()
+                            .ShouldBe((useOneOf ? expectedReferences : expectedReferences.Take(2)).Order());
 
-                foreach (var path in new[] { "/polymorphic-validated", "/polymorphic-empty-validator", "/polymorphic-plain" })
+                foreach (var alternative in alternatives)
                 {
-                    var body = document["paths"]![path]!["post"]!["requestBody"]!["content"]!["application/json"]!["schema"]!;
-                    var field = Resolve(document, Resolve(document, body)["properties"]!["field"]!);
-                    field["discriminator"]!["propertyName"]!.GetValue<string>().ShouldBe("type");
-                    var mappings = field["discriminator"]!["mapping"]!.AsObject();
-                    mappings.Count.ShouldBe(3);
-                    mappings["Simple"]!.GetValue<string>().ShouldBe(mappings["simple"]!.GetValue<string>());
-                    var mapping = mappings["simple"]!.GetValue<string>();
-                    var derived = Resolve(document, new JsonObject { ["$ref"] = mapping });
-                    derived["properties"]!["name"].ShouldNotBeNull();
-                    var alternatives = field[useOneOf ? "oneOf" : "anyOf"]!.AsArray();
-                    // The existing oneOf conversion emits one branch per mapping key, including aliases.
-                    alternatives.Count.ShouldBe(useOneOf ? 3 : 2);
-                    field[useOneOf ? "anyOf" : "oneOf"].ShouldBeNull();
-                    var expectedReferences = new[] { mapping, mappings["other"]!.GetValue<string>(), mapping };
-                    alternatives.Select(branch => branch!["$ref"]!.GetValue<string>()).Order()
-                                .ShouldBe((useOneOf ? expectedReferences : expectedReferences.Take(2)).Order());
+                    var localDerived = document.ResolveSchema(alternative!);
+                    var minLength = document.ResolveSchema(localDerived["properties"]!["label"]!)["minLength"];
 
-                    foreach (var alternative in alternatives)
-                    {
-                        var localDerived = Resolve(document, alternative!);
-                        var minLength = Resolve(document, localDerived["properties"]!["label"]!)["minLength"];
-
-                        if (path == "/polymorphic-validated")
-                            minLength!.GetValue<int>().ShouldBe(3);
-                        else
-                            minLength.ShouldBeNull();
-                    }
+                    if (path == "/polymorphic-validated")
+                        minLength!.GetValue<int>().ShouldBe(3);
+                    else
+                        minLength.ShouldBeNull();
                 }
             }
-        }
-        finally
-        {
-            Config.EpOpts.RoutePrefix = previousRoutePrefix;
-            Config.EpOpts.Filter = previousFilter;
-            Config.EpOpts.Configurator = previousConfigurator;
         }
     }
 
@@ -196,11 +167,6 @@ public class PolymorphicValidationTests
         reference.GetReferenceId().ShouldBe("Derived");
         otherReference.GetReferenceId().ShouldBe("Other");
     }
-
-    static JsonNode Resolve(JsonNode document, JsonNode schema)
-        => schema["$ref"]?.GetValue<string>() is { } reference
-               ? document["components"]!["schemas"]![reference.Split('/')[^1]]!
-               : schema;
 
     [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
     [JsonDerivedType(typeof(Derived), "simple")]

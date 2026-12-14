@@ -34,4 +34,33 @@ public class HostGlobalStateScopeTests
         Config.SerOpts.Options.ShouldBeSameAs(previousSerializerOptions);
         ValidatorOptions.Global.PropertyNameResolver.ShouldBeSameAs(previousNameResolver);
     }
+
+    [Fact]
+    public void request_host_restores_globals_and_endpoint_settings_when_the_protected_lifetime_throws()
+    {
+        using var original = new EndpointSettingsScope();
+        var previousSerializerConfigured = MainExtensions.SerializerConfigured;
+        Func<EndpointDefinition, bool> filter = _ => true;
+        Action<EndpointDefinition> configurator = _ => { };
+        var settings = Config.EpOpts;
+        settings.RoutePrefix = "api";
+        settings.Filter = filter;
+        settings.Configurator = configurator;
+
+        Should.Throw<InvalidOperationException>(() =>
+        {
+            using var scope = new RequestHostScope();
+            MainExtensions.SerializerConfigured = !previousSerializerConfigured;
+            settings.RoutePrefix.ShouldBeNull();
+            settings.Filter.ShouldBeNull();
+            settings.Configurator.ShouldBeNull();
+
+            throw new InvalidOperationException("Protected lifetime failed.");
+        });
+
+        MainExtensions.SerializerConfigured.ShouldBe(previousSerializerConfigured);
+        settings.RoutePrefix.ShouldBe("api");
+        settings.Filter.ShouldBeSameAs(filter);
+        settings.Configurator.ShouldBeSameAs(configurator);
+    }
 }

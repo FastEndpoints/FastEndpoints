@@ -128,8 +128,9 @@ public abstract partial class Endpoint<TRequest, TResponse> : BaseEndpoint, IEve
             if (ResponseStarted) //STJ already started response. it should be a showstopper at this point.
                 throw;
 
-            ValidationFailures.Add(Cfg.BndOpts.JsonExceptionTransformer(x));
-            await HandleValidationFailure(x, Cfg.BndOpts.JsonExceptionStatusCode, req, ranPreProcessors, ct);
+            var error = x is PatchJsonException patch ? patch.WithFullPath() : x;
+            ValidationFailures.Add(Cfg.BndOpts.JsonExceptionTransformer(error));
+            await HandleValidationFailure(error, Cfg.BndOpts.JsonExceptionStatusCode, req, ranPreProcessors, ct);
         }
         catch (ValidationFailureException x)
         {

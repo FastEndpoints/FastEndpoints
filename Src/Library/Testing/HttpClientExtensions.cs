@@ -670,7 +670,8 @@ public static class HttpClientExtensions
             var reqProps = request.GetType()
                                   .BindableProps()
                                   .Where(
-                                      p => p.GetCustomAttribute<FromClaimAttribute>()?.IsRequired is not true &&
+                                      p => !p.PropertyType.IsPatch() &&
+                                           p.GetCustomAttribute<FromClaimAttribute>()?.IsRequired is not true &&
                                            p.GetCustomAttribute<FromHeaderAttribute>()?.IsRequired is not true &&
                                            p.GetCustomAttribute<HasPermissionAttribute>()?.IsRequired is not true &&
                                            p.GetCustomAttribute<FromCookieAttribute>()?.IsRequired is not true)

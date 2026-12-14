@@ -689,8 +689,10 @@ public abstract partial class Endpoint<TRequest, TResponse> where TRequest : not
 
         lock (Cfg.SerOpts)
         {
-            if (!Cfg.SerOpts.Options.IsReadOnly)
-                Cfg.SerOpts.Options.TypeInfoResolverChain.Insert(0, Definition.SerializerContext);
+            if (Cfg.SerOpts.Options.IsReadOnly)
+                return;
+
+            Cfg.SerOpts.Options.AddEndpointContext(Definition.SerializerContext);
         }
     }
 

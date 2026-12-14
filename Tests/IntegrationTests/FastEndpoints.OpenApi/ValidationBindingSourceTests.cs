@@ -2,11 +2,8 @@ using System.Net;
 using System.Security.Claims;
 using System.Text;
 using FastEndpoints;
-using FastEndpoints.OpenApi;
 using FluentValidation;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace OpenApi;
 
@@ -16,104 +13,77 @@ public class ValidationBindingSourceTests
     [Fact]
     public async Task parameter_requiredness_matches_binding_source_and_runtime_validation()
     {
-        var previousRoutePrefix = Config.EpOpts.RoutePrefix;
-        var previousFilter = Config.EpOpts.Filter;
-        var previousConfigurator = Config.EpOpts.Configurator;
-
-        try
+        using var hostScope = new RequestHostScope();
+        await using var app = RequestHost.Build(
+            type => type == typeof(HeaderEndpoint) ||
+                    type == typeof(ClaimEndpoint) ||
+                    type == typeof(CookieEndpoint) ||
+                    type == typeof(RequiredHeaderEndpoint) ||
+                    type == typeof(PermissionEndpoint));
+        app.Use(async (context, next) =>
         {
-            using var globalState = new HostGlobalStateScope();
-            Config.EpOpts.RoutePrefix = null;
-            Config.EpOpts.Filter = null;
-            Config.EpOpts.Configurator = null;
-            var builder = WebApplication.CreateBuilder();
-            builder.WebHost.UseTestServer();
-            builder.Services.AddFastEndpoints(o =>
-            {
-                o.DisableAutoDiscovery = true;
-                o.Assemblies = [typeof(ValidationBindingSourceTests).Assembly];
-                o.Filter = type => type == typeof(HeaderEndpoint) || type == typeof(ClaimEndpoint) ||
-                                   type == typeof(CookieEndpoint) || type == typeof(RequiredHeaderEndpoint) || type == typeof(PermissionEndpoint);
-            });
-            builder.Services.OpenApiDocument(o => o.DocumentName = "v1");
+            if (context.Request.Headers.TryGetValue("X-Test-Claim", out var value))
+                context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("name", value == "empty-claim" ? string.Empty : value.ToString())]));
 
-            await using var app = builder.Build();
-            app.Use(async (context, next) =>
-            {
-                if (context.Request.Headers.TryGetValue("X-Test-Claim", out var value))
-                    context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("name", value == "empty-claim" ? string.Empty : value.ToString())]));
+            if (context.Request.Headers.ContainsKey("X-Test-Permission"))
+                context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(Config.SecOpts.PermissionsClaimType, "edit")]));
 
-                if (context.Request.Headers.ContainsKey("X-Test-Permission"))
-                    context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(Config.SecOpts.PermissionsClaimType, "edit")]));
+            await next(context);
+        });
+        using var client = await RequestHost.StartAsync(app);
 
-                await next(context);
-            });
-            app.UseFastEndpoints();
-            app.MapOpenApi();
-            await app.StartAsync();
-            using var client = app.GetTestClient();
-
-            for (var generation = 0; generation < 2; generation++)
-            {
-                var document = JsonNode.Parse(await client.GetStringAsync("/openapi/v1.json"))!;
-                AssertParameter(document, "header", "X-Name", "header", false);
-                AssertParameter(document, "header", "X-Hidden-Name", "header", false);
-                AssertParameter(document, "claim", "name", "query", false);
-                AssertParameter(document, "cookie", "name", "cookie", true);
-                AssertParameter(document, "permission", "allowed", "query", false, hasLengthConstraint: false);
-                AssertParameter(document, "required-header", "X-Name", "header", true);
-
-                var body = document["paths"]!["/binding-source/header"]!["post"]!["requestBody"]!["content"]!["application/json"]!["schema"]!;
-                if (body["$ref"]?.GetValue<string>() is { } reference)
-                    body = document["components"]!["schemas"]![reference.Split('/')[^1]]!;
-
-                body["properties"]!["name"]!["minLength"]!.GetValue<int>().ShouldBe(1);
-                body["properties"]!["hiddenName"].ShouldBeNull();
-            }
-
-            await AssertResponse(client, "header", """{"name":"body","hiddenName":"body"}""", HttpStatusCode.OK);
-            await AssertResponse(client, "header?name=query&hiddenName=query", "{}", HttpStatusCode.OK);
-            await AssertResponse(client, "header", "{}", HttpStatusCode.BadRequest);
-            await AssertResponse(client, "header", """{"name":"","hiddenName":""}""", HttpStatusCode.BadRequest);
-            await AssertResponse(client, "header", "{}", HttpStatusCode.OK, ("X-Name", "source"), ("X-Hidden-Name", "source"));
-            await AssertResponse(client, "header", """{"name":"body","hiddenName":"body"}""", HttpStatusCode.OK,
-                                 ("X-Name", ""), ("X-Hidden-Name", ""));
-            await AssertResponse(client, "header", """{"name":"body","hiddenName":"body"}""", HttpStatusCode.BadRequest,
-                                 ("X-Name", " "), ("X-Hidden-Name", " "));
-
-            await AssertResponse(client, "claim", """{"name":"body"}""", HttpStatusCode.OK);
-            await AssertResponse(client, "claim?name=query", "{}", HttpStatusCode.OK);
-            await AssertResponse(client, "claim", "{}", HttpStatusCode.BadRequest);
-            await AssertResponse(client, "claim?name=", "{}", HttpStatusCode.BadRequest);
-            await AssertResponse(client, "claim", "{}", HttpStatusCode.OK, ("X-Test-Claim", "source"));
-            await AssertResponse(client, "claim?name=query", "{}", HttpStatusCode.BadRequest, ("X-Test-Claim", "empty-claim"));
-            await AssertResponse(client, "claim?name=query", "{}", HttpStatusCode.BadRequest, ("X-Test-Claim", " "));
-            await AssertResponse(client, "claim?name=", "{}", HttpStatusCode.OK, ("X-Test-Claim", "source"));
-
-            await AssertResponse(client, "permission", """{"allowed":true}""", HttpStatusCode.OK);
-            await AssertResponse(client, "permission?allowed=true", "{}", HttpStatusCode.BadRequest);
-            await AssertResponse(client, "permission", "{}", HttpStatusCode.BadRequest);
-            await AssertResponse(client, "permission?allowed=", "{}", HttpStatusCode.BadRequest);
-            await AssertResponse(client, "permission", "{}", HttpStatusCode.OK, ("X-Test-Permission", "edit"));
-            await AssertResponse(client, "permission?allowed=false", "{}", HttpStatusCode.OK, ("X-Test-Permission", "edit"));
-
-            // Missing cookies overwrite earlier values, so NotEmpty makes this cookie indispensable.
-            await AssertResponse(client, "cookie", """{"name":"body"}""", HttpStatusCode.BadRequest);
-            await AssertResponse(client, "cookie?name=query", "{}", HttpStatusCode.BadRequest);
-            await AssertResponse(client, "cookie", "{}", HttpStatusCode.BadRequest);
-            await AssertResponse(client, "cookie", "{}", HttpStatusCode.OK, ("Cookie", "name=source"));
-            await AssertResponse(client, "cookie", """{"name":"body"}""", HttpStatusCode.BadRequest, ("Cookie", "name="));
-
-            await AssertResponse(client, "required-header", """{"name":"body"}""", HttpStatusCode.BadRequest);
-            await AssertResponse(client, "required-header", "{}", HttpStatusCode.OK, ("X-Name", "source"));
-            await AssertResponse(client, "required-header", "{}", HttpStatusCode.BadRequest, ("X-Name", ""));
-        }
-        finally
+        await foreach (var document in RequestHost.FetchDocumentTwiceAsync(client))
         {
-            Config.EpOpts.RoutePrefix = previousRoutePrefix;
-            Config.EpOpts.Filter = previousFilter;
-            Config.EpOpts.Configurator = previousConfigurator;
+            AssertParameter(document, "header", "X-Name", "header", false);
+            AssertParameter(document, "header", "X-Hidden-Name", "header", false);
+            AssertParameter(document, "claim", "name", "query", false);
+            AssertParameter(document, "cookie", "name", "cookie", true);
+            AssertParameter(document, "permission", "allowed", "query", false, hasLengthConstraint: false);
+            AssertParameter(document, "required-header", "X-Name", "header", true);
+
+            var schema = document["paths"]!["/binding-source/header"]!["post"]!["requestBody"]!["content"]!["application/json"]!["schema"]!;
+            var body = document.ResolveSchema(schema);
+
+            body["properties"]!["name"]!["minLength"]!.GetValue<int>().ShouldBe(1);
+            body["properties"]!["hiddenName"].ShouldBeNull();
         }
+
+        await AssertResponse(client, "header", """{"name":"body","hiddenName":"body"}""", HttpStatusCode.OK);
+        await AssertResponse(client, "header?name=query&hiddenName=query", "{}", HttpStatusCode.OK);
+        await AssertResponse(client, "header", "{}", HttpStatusCode.BadRequest);
+        await AssertResponse(client, "header", """{"name":"","hiddenName":""}""", HttpStatusCode.BadRequest);
+        await AssertResponse(client, "header", "{}", HttpStatusCode.OK, ("X-Name", "source"), ("X-Hidden-Name", "source"));
+        await AssertResponse(client, "header", """{"name":"body","hiddenName":"body"}""", HttpStatusCode.OK,
+                             ("X-Name", ""), ("X-Hidden-Name", ""));
+        await AssertResponse(client, "header", """{"name":"body","hiddenName":"body"}""", HttpStatusCode.BadRequest,
+                             ("X-Name", " "), ("X-Hidden-Name", " "));
+
+        await AssertResponse(client, "claim", """{"name":"body"}""", HttpStatusCode.OK);
+        await AssertResponse(client, "claim?name=query", "{}", HttpStatusCode.OK);
+        await AssertResponse(client, "claim", "{}", HttpStatusCode.BadRequest);
+        await AssertResponse(client, "claim?name=", "{}", HttpStatusCode.BadRequest);
+        await AssertResponse(client, "claim", "{}", HttpStatusCode.OK, ("X-Test-Claim", "source"));
+        await AssertResponse(client, "claim?name=query", "{}", HttpStatusCode.BadRequest, ("X-Test-Claim", "empty-claim"));
+        await AssertResponse(client, "claim?name=query", "{}", HttpStatusCode.BadRequest, ("X-Test-Claim", " "));
+        await AssertResponse(client, "claim?name=", "{}", HttpStatusCode.OK, ("X-Test-Claim", "source"));
+
+        await AssertResponse(client, "permission", """{"allowed":true}""", HttpStatusCode.OK);
+        await AssertResponse(client, "permission?allowed=true", "{}", HttpStatusCode.BadRequest);
+        await AssertResponse(client, "permission", "{}", HttpStatusCode.BadRequest);
+        await AssertResponse(client, "permission?allowed=", "{}", HttpStatusCode.BadRequest);
+        await AssertResponse(client, "permission", "{}", HttpStatusCode.OK, ("X-Test-Permission", "edit"));
+        await AssertResponse(client, "permission?allowed=false", "{}", HttpStatusCode.OK, ("X-Test-Permission", "edit"));
+
+        // Missing cookies overwrite earlier values, so NotEmpty makes this cookie indispensable.
+        await AssertResponse(client, "cookie", """{"name":"body"}""", HttpStatusCode.BadRequest);
+        await AssertResponse(client, "cookie?name=query", "{}", HttpStatusCode.BadRequest);
+        await AssertResponse(client, "cookie", "{}", HttpStatusCode.BadRequest);
+        await AssertResponse(client, "cookie", "{}", HttpStatusCode.OK, ("Cookie", "name=source"));
+        await AssertResponse(client, "cookie", """{"name":"body"}""", HttpStatusCode.BadRequest, ("Cookie", "name="));
+
+        await AssertResponse(client, "required-header", """{"name":"body"}""", HttpStatusCode.BadRequest);
+        await AssertResponse(client, "required-header", "{}", HttpStatusCode.OK, ("X-Name", "source"));
+        await AssertResponse(client, "required-header", "{}", HttpStatusCode.BadRequest, ("X-Name", ""));
     }
 
     static void AssertParameter(JsonNode document, string path, string name, string location, bool required, bool hasLengthConstraint = true)

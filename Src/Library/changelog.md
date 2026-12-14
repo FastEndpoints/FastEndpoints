@@ -12,6 +12,18 @@ Please [join the discussion here](https://github.com/FastEndpoints/FastEndpoints
 
 ## New 🎉
 
+<details><summary>Partial updates with ordinary JSON requests</summary>
+
+Use `Patch<T>` on your request DTO to tell which fields the client sent. For example, with `Patch<string?> Nickname`, omitting the nickname keeps it unchanged and sending `"nickname": null` clears it.
+
+```cs
+req.Nickname.IfSet(nick => user.Nickname = nick);
+```
+
+Use `RuleForPatch()` to validate only the fields the client supplies. See [partial updates](https://fast-endpoints.com/docs/model-binding#partial-updates-patch) for the full example.
+
+</details>
+
 <details><summary>Bi-directional (duplex) streaming for remote messaging</summary>
 
 You can now open a gRPC stream where the client keeps sending items while receiving results from the handler server at the same time. Mark the item type with `IDuplexStreamCommand<TResult>`, implement an `IDuplexStreamCommandHandler<TCommand, TResult>`, and register it on both sides:

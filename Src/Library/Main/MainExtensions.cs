@@ -61,6 +61,7 @@ public static class MainExtensions
         services.AddSingleton(messagingDiscovery); // last registration wins, so FE stays the discovery owner over AddMessaging/AddJobQueues
         services.AddSingleton(endpointData);
         services.AddHttpContextAccessor();
+        services.PostConfigure<JsonOptions>(o => o.SerializerOptions.ConfigurePatch());
         services.TryAddSingleton<IEndpointFactory, EndpointFactory>();
         services.TryAddSingleton(typeof(IRequestBinder<>), typeof(RequestBinder<>));
         services.AddMessagingServices();

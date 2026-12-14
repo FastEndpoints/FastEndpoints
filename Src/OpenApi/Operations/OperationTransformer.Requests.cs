@@ -283,8 +283,11 @@ sealed partial class RequestOperationTransformer(DocumentOptions docOpts, Shared
         for (var i = 0; i < requestDtoProps.Count; i++)
         {
             var p = requestDtoProps[i];
-            var metadata = GetPropertyMetadata(p);
 
+            if (p.PropertyType.IsPatch())
+                continue; // JSON-only, even when a route parameter has the same name.
+
+            var metadata = GetPropertyMetadata(p);
             AddAttributeParameters(operation, p, metadata, state, operationKey, generation);
             var boundToRoute = _routeParameterApplicator.AddBoundRouteParameter(operation, p, routeParameters, state, operationKey, generation);
 

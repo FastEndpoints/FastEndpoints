@@ -85,6 +85,40 @@ public class OperationSchemaHelpersTests : TestBase<Fixture>
     }
 
     [Fact]
+    public void nullable_array_wrapper_overrides_description_and_keeps_cloned_reference_examples()
+    {
+        var document = new OpenApiDocument
+        {
+            Components = new()
+            {
+                Schemas = new Dictionary<string, IOpenApiSchema>
+                {
+                    ["Tags"] = new OpenApiSchema { Type = JsonSchemaType.Array }
+                }
+            }
+        };
+        var reference = new OpenApiSchemaReference("Tags", document)
+        {
+            Description = "Reference summary",
+            Examples = [new JsonArray("original")]
+        };
+        var wrapper = new OpenApiSchema
+        {
+            Description = "Wrapper summary",
+            OneOf = [new OpenApiSchema { Type = JsonSchemaType.Null }, reference]
+        };
+
+        var normalized = DocumentSchemaNormalizer.RemoveBareNullOneOfOptions(wrapper).ShouldBeOfType<OpenApiSchema>();
+
+        normalized.Description.ShouldBe("Wrapper summary");
+        normalized.Examples.ShouldNotBeSameAs(reference.Reference.Examples);
+        var example = normalized.Examples!.ShouldHaveSingleItem();
+        example[0]!.GetValue<string>().ShouldBe("original");
+        example[0] = "changed";
+        reference.Reference.Examples![0][0]!.GetValue<string>().ShouldBe("original");
+    }
+
+    [Fact]
     public void schema_examples_serialize_as_an_array_in_v31_and_as_a_single_example_in_v30()
     {
         var schema = new OpenApiSchema { Examples = [new JsonObject { ["city"] = "Berlin" }] };

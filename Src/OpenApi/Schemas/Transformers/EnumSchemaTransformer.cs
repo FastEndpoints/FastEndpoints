@@ -32,8 +32,8 @@ sealed class EnumSchemaTransformer(SharedContext sharedCtx) : IOpenApiSchemaTran
             nullable = Nullable.GetUnderlyingType(serializationType) is not null;
 
             // Property converters can give the same enum type different wire representations.
-            schema.Metadata?.Remove("x-schema-id");
-            schema.Metadata?.Remove("x-is-nullable-property");
+            schema.Metadata?.Remove(SchemaMetadata.SchemaId);
+            schema.Metadata?.Remove(SchemaMetadata.IsNullableProperty);
         }
 
         schema.Enum = [];

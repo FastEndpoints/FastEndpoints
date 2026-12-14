@@ -3,13 +3,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FastEndpoints;
-using FastEndpoints.OpenApi;
 using FastEndpoints.OpenApi.ValidationProcessor.Extensions;
 using FluentValidation;
 using FluentValidation.Internal;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace OpenApi;
 
@@ -23,77 +19,49 @@ public class ParameterAliasValidationTests
     [InlineData("query", "name", "query", "name")]
     public async Task parameter_constraints_follow_property_identity(string path, string parameterName, string location, string bodyName)
     {
-        var previousRoutePrefix = Config.EpOpts.RoutePrefix;
-        var previousFilter = Config.EpOpts.Filter;
-        var previousConfigurator = Config.EpOpts.Configurator;
+        using var hostScope = new RequestHostScope();
+        await using var app = RequestHost.Build(
+            type => type == typeof(HeaderEndpoint) ||
+                    type == typeof(JsonNameEndpoint) ||
+                    type == typeof(ClrNameEndpoint) ||
+                    type == typeof(QueryEndpoint));
+        using var client = await RequestHost.StartAsync(app);
 
-        try
+        await foreach (var document in RequestHost.FetchDocumentTwiceAsync(client))
         {
-            using var globalState = new HostGlobalStateScope();
-            Config.EpOpts.RoutePrefix = null;
-            Config.EpOpts.Filter = null;
-            Config.EpOpts.Configurator = null;
-            var builder = WebApplication.CreateBuilder();
-            builder.WebHost.UseTestServer();
-            builder.Services.AddFastEndpoints(o =>
-            {
-                o.DisableAutoDiscovery = true;
-                o.Assemblies = [typeof(ParameterAliasValidationTests).Assembly];
-                o.Filter = type => type == typeof(HeaderEndpoint) || type == typeof(JsonNameEndpoint) ||
-                                   type == typeof(ClrNameEndpoint) || type == typeof(QueryEndpoint);
-            });
-            builder.Services.OpenApiDocument(o => o.DocumentName = "v1");
-            await using var app = builder.Build();
-            app.UseFastEndpoints();
-            app.MapOpenApi();
-            await app.StartAsync();
-            using var client = app.GetTestClient();
+            var operation = document["paths"]![$"/parameter-alias/{path}"]!["post"]!;
+            var parameter = operation["parameters"]!.AsArray().OfType<JsonNode>()
+                                     .Single(p => p["name"]!.GetValue<string>() == parameterName && p["in"]!.GetValue<string>() == location);
+            (parameter["required"]?.GetValue<bool>() ?? false).ShouldBeFalse();
+            parameter["schema"]!["maxLength"]!.GetValue<int>().ShouldBe(20);
+            (parameter["schema"]!["minLength"]?.GetValue<int>() ?? 0).ShouldBe(0);
 
-            for (var generation = 0; generation < 2; generation++)
-            {
-                var document = JsonNode.Parse(await client.GetStringAsync("/openapi/v1.json"))!;
-                var operation = document["paths"]![$"/parameter-alias/{path}"]!["post"]!;
-                var parameter = operation["parameters"]!.AsArray().OfType<JsonNode>()
-                                         .Single(p => p["name"]!.GetValue<string>() == parameterName && p["in"]!.GetValue<string>() == location);
-                (parameter["required"]?.GetValue<bool>() ?? false).ShouldBeFalse();
-                parameter["schema"]!["maxLength"]!.GetValue<int>().ShouldBe(20);
-                (parameter["schema"]!["minLength"]?.GetValue<int>() ?? 0).ShouldBe(0);
+            var body = document.ResolveSchema(operation["requestBody"]!["content"]!["application/json"]!["schema"]!);
 
-                var body = operation["requestBody"]!["content"]!["application/json"]!["schema"]!;
-                if (body["$ref"]?.GetValue<string>() is { } reference)
-                    body = document["components"]!["schemas"]![reference.Split('/')[^1]]!;
-
-                body["properties"]![bodyName]!["maxLength"]!.GetValue<int>().ShouldBe(3);
-                body["required"]!.AsArray().Select(p => p!.GetValue<string>()).ShouldContain(bodyName);
-            }
-
-            await AssertResponse("abcdefghij", "ok", HttpStatusCode.OK);
-            await AssertResponse(new string('a', 20), "ok", HttpStatusCode.OK);
-            await AssertResponse(new string('a', 21), "ok", HttpStatusCode.BadRequest);
-            await AssertResponse("abcdefghij", "long", HttpStatusCode.BadRequest);
-            await AssertResponse("abcdefghij", "", HttpStatusCode.BadRequest);
-            await AssertResponse(null, "ok", HttpStatusCode.OK);
-
-            async Task AssertResponse(string? value, string bodyValue, HttpStatusCode expected)
-            {
-                var url = $"/parameter-alias/{path}";
-                if (location == "query" && value is not null)
-                    url += $"?{parameterName}={value}";
-
-                using var request = new HttpRequestMessage(HttpMethod.Post, url);
-                request.Content = new StringContent($"{{\"{bodyName}\":\"{bodyValue}\"}}", Encoding.UTF8, "application/json");
-                if (location == "header" && value is not null)
-                    request.Headers.TryAddWithoutValidation(parameterName, value);
-
-                using var response = await client.SendAsync(request);
-                response.StatusCode.ShouldBe(expected, await response.Content.ReadAsStringAsync());
-            }
+            body["properties"]![bodyName]!["maxLength"]!.GetValue<int>().ShouldBe(3);
+            body["required"]!.AsArray().Select(p => p!.GetValue<string>()).ShouldContain(bodyName);
         }
-        finally
+
+        await AssertResponse("abcdefghij", "ok", HttpStatusCode.OK);
+        await AssertResponse(new string('a', 20), "ok", HttpStatusCode.OK);
+        await AssertResponse(new string('a', 21), "ok", HttpStatusCode.BadRequest);
+        await AssertResponse("abcdefghij", "long", HttpStatusCode.BadRequest);
+        await AssertResponse("abcdefghij", "", HttpStatusCode.BadRequest);
+        await AssertResponse(null, "ok", HttpStatusCode.OK);
+
+        async Task AssertResponse(string? value, string bodyValue, HttpStatusCode expected)
         {
-            Config.EpOpts.RoutePrefix = previousRoutePrefix;
-            Config.EpOpts.Filter = previousFilter;
-            Config.EpOpts.Configurator = previousConfigurator;
+            var url = $"/parameter-alias/{path}";
+            if (location == "query" && value is not null)
+                url += $"?{parameterName}={value}";
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, url);
+            request.Content = new StringContent($"{{\"{bodyName}\":\"{bodyValue}\"}}", Encoding.UTF8, "application/json");
+            if (location == "header" && value is not null)
+                request.Headers.TryAddWithoutValidation(parameterName, value);
+
+            using var response = await client.SendAsync(request);
+            response.StatusCode.ShouldBe(expected, await response.Content.ReadAsStringAsync());
         }
     }
 

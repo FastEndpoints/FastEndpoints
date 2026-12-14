@@ -66,6 +66,15 @@ public class RequestBinder<TRequest> : IRequestBinder<TRequest> where TRequest :
 
         foreach (var prop in dtoProps)
         {
+            if (prop.PropertyType.IsPatch())
+            {
+                // Never silently accept a JSON value in place of a claim, permission or other binding source.
+                if (Attribute.IsDefined(prop, Types.NonJsonBindingAttribute) || Attribute.IsDefined(prop, Types.FromBodyAttribute))
+                    throw new InvalidOperationException($"Patch property [{_tRequest.FullName}.{prop.Name}] must bind from a JSON field only. Remove its binding attribute.");
+
+                continue;
+            }
+
             if (_isPlainTextRequest && prop.Name == nameof(IPlainTextRequest.Content))
                 continue; //allow other properties other than `Content` property if this is a plaintext request
 

@@ -53,7 +53,7 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
         var media = doc["paths"]!["/api/swagger-review/nullable-enum-example"]!["post"]!
             ["requestBody"]!["content"]!["application/json"]!;
         var examples = media["examples"]!;
-        var schema = ResolveSchema(doc, media["schema"]!);
+        var schema = doc.ResolveSchema(media["schema"]!);
         var colour = schema["properties"]!["colour"]!;
 
         examples["Mismatch"]!["value"]!["colour"]!.GetValue<string>().ShouldBe("Red");
@@ -94,11 +94,11 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
         foreach (var suffix in new[] { "SharedRequestExampleRequest", "SharedRequestExampleKind", "SharedRequestExampleDetails" })
             schemas.Count(s => s.Key.Contains(suffix, StringComparison.Ordinal)).ShouldBe(1);
 
-        var model = ResolveSchema(doc, alphaMedia["schema"]!);
+        var model = doc.ResolveSchema(alphaMedia["schema"]!);
         model["example"].ShouldBeNull();
         model["properties"]!["test"]!["example"].ShouldBeNull();
-        ResolveSchema(doc, model["properties"]!["kind"]!)["example"].ShouldBeNull();
-        ResolveSchema(doc, model["properties"]!["details"]!)["example"].ShouldBeNull();
+        doc.ResolveSchema(model["properties"]!["kind"]!)["example"].ShouldBeNull();
+        doc.ResolveSchema(model["properties"]!["details"]!)["example"].ShouldBeNull();
     }
 
     [Fact]
@@ -106,14 +106,8 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
     {
         var json = await App.GetDocumentJsonAsync("Swagger Review");
         var doc = JsonNode.Parse(json)!;
-        var alphaSchema = ResolveSchema(
-            doc,
-            doc["paths"]!["/api/swagger-review/shared-request-metadata-alpha"]!["post"]!
-                ["requestBody"]!["content"]!["application/json"]!["schema"]!);
-        var betaSchema = ResolveSchema(
-            doc,
-            doc["paths"]!["/api/swagger-review/shared-request-metadata-beta"]!["post"]!
-                ["requestBody"]!["content"]!["application/json"]!["schema"]!);
+        var alphaSchema = doc.ResolveJsonRequestSchema("/api/swagger-review/shared-request-metadata-alpha", "post");
+        var betaSchema = doc.ResolveJsonRequestSchema("/api/swagger-review/shared-request-metadata-beta", "post");
         var componentSchema = doc["components"]!["schemas"]!["TestCasesSwaggerReviewSharedRequestMetadataReviewRequest"];
 
         doc["paths"]!["/api/swagger-review/shared-request-metadata-alpha"]!["post"]!
@@ -251,10 +245,7 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
     {
         var json = await App.GetCachedDocumentJsonAsync("Swagger Review");
         var doc = JsonNode.Parse(json)!;
-        var requestSchema = ResolveSchema(
-            doc,
-            doc["paths"]!["/api/swagger-review/default-value-schema"]!["post"]!
-                ["requestBody"]!["content"]!["application/json"]!["schema"]!);
+        var requestSchema = doc.ResolveJsonRequestSchema("/api/swagger-review/default-value-schema", "post");
 
         requestSchema["properties"]!["name"]!["default"]!.GetValue<string>().ShouldBe("schema-default");
         requestSchema["properties"]!["count"]!["default"]!.GetValue<int>().ShouldBe(7);
@@ -316,11 +307,8 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
     {
         var json = await App.GetCachedDocumentJsonAsync("Swagger Review");
         var doc = JsonNode.Parse(json)!;
-        var requestSchema = ResolveSchema(
-            doc,
-            doc["paths"]!["/api/swagger-review/promoted-body-validation/{id}"]!["post"]!
-                ["requestBody"]!["content"]!["application/json"]!["schema"]!);
-        var childSchema = ResolveSchema(doc, requestSchema["properties"]!["child"]!);
+        var requestSchema = doc.ResolveJsonRequestSchema("/api/swagger-review/promoted-body-validation/{id}", "post");
+        var childSchema = doc.ResolveSchema(requestSchema["properties"]!["child"]!);
 
         requestSchema["properties"]!["body"].ShouldBeNull();
         requestSchema["properties"]!["name"]!["minLength"]!.GetValue<int>().ShouldBe(3);
@@ -371,10 +359,7 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
     {
         var json = await App.GetCachedDocumentJsonAsync("Swagger Review");
         var doc = JsonNode.Parse(json)!;
-        var requestSchema = ResolveSchema(
-            doc,
-            doc["paths"]!["/api/swagger-review/hidden-schema"]!["post"]!
-                ["requestBody"]!["content"]!["application/json"]!["schema"]!);
+        var requestSchema = doc.ResolveJsonRequestSchema("/api/swagger-review/hidden-schema", "post");
         var responseSchema = doc["components"]!["schemas"]!["TestCasesSwaggerReviewHiddenSchemaReviewResponse"]!;
 
         requestSchema["properties"]!["visibleValue"].ShouldNotBeNull();
@@ -388,11 +373,11 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
     public async Task from_body_property_replaces_request_body_schema()
     {
         var json = await App.GetCachedDocumentJsonAsync("Release 2.0");
-        var operation = JsonNode.Parse(json)!["paths"]!["/api/test-cases/from-body-binding/{id}"]!["post"]!;
+        var doc = JsonNode.Parse(json)!;
+        var operation = doc["paths"]!["/api/test-cases/from-body-binding/{id}"]!["post"]!;
 
-        var schema = operation["requestBody"]!["content"]!["application/json"]!["schema"]!;
+        var schema = doc.ResolveSchema(operation["requestBody"]!["content"]!["application/json"]!["schema"]!);
 
-        schema = ResolveSchema(JsonNode.Parse(json)!, schema);
         schema["properties"]!["id"].ShouldNotBeNull();
         schema["properties"]!["name"].ShouldNotBeNull();
         schema["properties"]!["price"].ShouldNotBeNull();
@@ -419,12 +404,13 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
     public async Task json_patch_request_body_uses_json_patch_document_schema()
     {
         var json = await App.GetCachedDocumentJsonAsync("Release 2.0");
-        var content = JsonNode.Parse(json)!["paths"]!["/api/json-patch-test/{id}"]!["patch"]!["requestBody"]!["content"]!;
+        var doc = JsonNode.Parse(json)!;
+        var content = doc["paths"]!["/api/json-patch-test/{id}"]!["patch"]!["requestBody"]!["content"]!;
 
         // MS OpenApi generates a proper JsonPatchDocument<T> schema using the framework's built-in type
         // instead of NSwag's incorrect type:object. see accepted differences in the port review.
-        var schema = content["application/json-patch+json"]!["schema"]!;
-        schema = ResolveSchema(JsonNode.Parse(json)!, schema);
+        var schema = doc.ResolveSchema(content["application/json-patch+json"]!["schema"]!);
+
         schema["type"]!.GetValue<string>().ShouldBe("array");
         schema["items"]!["oneOf"]!.ShouldNotBeNull();
     }
@@ -577,11 +563,8 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
     {
         var json = await App.GetCachedDocumentJsonAsync("Swagger Review");
         var doc = JsonNode.Parse(json)!;
-        var requestSchema = ResolveSchema(
-            doc,
-            doc["paths"]!["/api/swagger-review/child-validator"]!["post"]!
-                ["requestBody"]!["content"]!["application/json"]!["schema"]!);
-        var childSchema = ResolveSchema(doc, requestSchema["properties"]!["child"]!);
+        var requestSchema = doc.ResolveJsonRequestSchema("/api/swagger-review/child-validator", "post");
+        var childSchema = doc.ResolveSchema(requestSchema["properties"]!["child"]!);
 
         requestSchema["properties"]!["child"]!["$ref"]!.GetValue<string>()
                                                        .ShouldBe("#/components/schemas/TestCasesSwaggerReviewChildValidatorReviewChild");
@@ -593,14 +576,11 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
     {
         var json = await App.GetCachedDocumentJsonAsync("Swagger Review");
         var doc = JsonNode.Parse(json)!;
-        var requestSchema = ResolveSchema(
-            doc,
-            doc["paths"]!["/api/swagger-review/deep-nested-validator"]!["post"]!
-                ["requestBody"]!["content"]!["application/json"]!["schema"]!);
+        var requestSchema = doc.ResolveJsonRequestSchema("/api/swagger-review/deep-nested-validator", "post");
         var childSchema = doc["components"]!["schemas"]!["TestCasesSwaggerReviewDeepNestedValidatorReviewChild"]!;
-        var grandChildSchema = ResolveSchema(doc, childSchema["properties"]!["subChild"]!);
+        var grandChildSchema = doc.ResolveSchema(childSchema["properties"]!["subChild"]!);
 
-        ResolveSchema(doc, requestSchema["properties"]!["child"]!).ShouldBe(childSchema);
+        doc.ResolveSchema(requestSchema["properties"]!["child"]!).ShouldBe(childSchema);
         childSchema["properties"]!["subChild"]!["$ref"]!.GetValue<string>()
                                                         .ShouldBe("#/components/schemas/TestCasesSwaggerReviewDeepNestedValidatorReviewGrandChild");
         grandChildSchema["properties"]!["field"]!["minLength"]!.GetValue<int>().ShouldBe(5);
@@ -611,14 +591,11 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
     {
         var json = await App.GetDocumentJsonAsync("Swagger Review");
         var doc = JsonNode.Parse(json)!;
-        var alphaRequest = ResolveSchema(
-            doc,
-            doc["paths"]!["/api/swagger-review/shared-nested-validation-alpha"]!["post"]!
-                ["requestBody"]!["content"]!["application/json"]!["schema"]!);
+        var alphaRequest = doc.ResolveJsonRequestSchema("/api/swagger-review/shared-nested-validation-alpha", "post");
         var betaRequest = doc["components"]!["schemas"]!["TestCasesSwaggerReviewSharedNestedValidationBetaRequest"]!;
         var addressComponent = doc["components"]!["schemas"]!["TestCasesSwaggerReviewSharedNestedValidationAddress"]!;
 
-        var alphaAddress = ResolveSchema(doc, alphaRequest["properties"]!["address"]!);
+        var alphaAddress = doc.ResolveSchema(alphaRequest["properties"]!["address"]!);
         alphaAddress["required"]!.StringValues().ShouldContain("zip");
         betaRequest["properties"]!["address"]!["$ref"]!.GetValue<string>()
                                                        .ShouldBe("#/components/schemas/TestCasesSwaggerReviewSharedNestedValidationAddress");
@@ -630,10 +607,7 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
     {
         var json = await App.GetCachedDocumentJsonAsync("Swagger Review");
         var doc = JsonNode.Parse(json)!;
-        var requestSchema = ResolveSchema(
-            doc,
-            doc["paths"]!["/api/swagger-review/intermediate-base-validator"]!["post"]!
-                ["requestBody"]!["content"]!["application/json"]!["schema"]!);
+        var requestSchema = doc.ResolveJsonRequestSchema("/api/swagger-review/intermediate-base-validator", "post");
 
         requestSchema["properties"]!["name"]!["minLength"]!.GetValue<int>().ShouldBe(3);
     }
@@ -643,10 +617,7 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
     {
         var json = await App.GetCachedDocumentJsonAsync("Initial Release");
         var doc = JsonNode.Parse(json)!;
-        var requestSchema = ResolveSchema(
-            doc,
-            doc["paths"]!["/api/test-cases/included-validator"]!["post"]!
-                ["requestBody"]!["content"]!["application/json"]!["schema"]!);
+        var requestSchema = doc.ResolveJsonRequestSchema("/api/test-cases/included-validator", "post");
 
         requestSchema["required"]!.StringValues().ShouldContain("id");
         requestSchema["properties"]!["id"]!["exclusiveMinimum"]!.GetValue<int>().ShouldBe(5);
@@ -967,18 +938,6 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
         offenders.ShouldBeEmpty();
     }
 
-    static JsonNode ResolveSchema(JsonNode document, JsonNode schema)
-    {
-        var refValue = schema["$ref"]?.GetValue<string>();
-
-        if (refValue is null)
-            return schema;
-
-        var schemaKey = refValue[(refValue.LastIndexOf('/') + 1)..];
-
-        return document["components"]!["schemas"]![schemaKey]!;
-    }
-
     static bool SchemaAcceptsNull(JsonNode document, JsonNode schema)
         => SchemaAcceptsNull(document, schema, []);
 
@@ -991,7 +950,7 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
             if (!visitedRefs.Add(refValue))
                 return false;
 
-            return SchemaAcceptsNull(document, ResolveSchema(document, schema), visitedRefs);
+            return SchemaAcceptsNull(document, document.ResolveSchema(schema), visitedRefs);
         }
 
         if (schema["allOf"] is JsonArray allOf && allOf.Count > 0 && allOf.Any(s => !SchemaAcceptsNull(document, s!, new(visitedRefs, StringComparer.Ordinal))))
@@ -1100,7 +1059,7 @@ public class OperationTransformerEdgeCaseTests(Fixture App) : TestBase<Fixture>
 
         var content = requestBody["content"]!;
         var mediaType = content["application/json"] ?? content["*/*"] ?? content.AsObject().Select(static p => p.Value).OfType<JsonNode>().First();
-        var schema = ResolveSchema(document, mediaType["schema"]!);
+        var schema = document.ResolveSchema(mediaType["schema"]!);
         schema["type"]!.GetValue<string>().ShouldBe("array");
         schema["items"].ShouldNotBeNull();
     }

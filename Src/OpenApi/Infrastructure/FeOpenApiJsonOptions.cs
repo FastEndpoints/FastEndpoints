@@ -30,6 +30,10 @@ sealed class FastEndpointsOpenApiJsonTypeInfoResolver : IJsonTypeInfoResolver
 
     public JsonTypeInfo? GetTypeInfo(Type type, JsonSerializerOptions options)
     {
+        // Let the HTTP patch resolver handle the wrapper with the application's converters.
+        if (type.IsPatch())
+            return null;
+
         // Cfg.SerOpts can contain this resolver because it is copied from Http.Json during endpoint mapping.
         var resolvingTypes = _resolvingTypes ??= [];
 

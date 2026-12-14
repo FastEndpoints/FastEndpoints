@@ -46,7 +46,7 @@ static class DocumentSchemaNormalizer
     static void RemoveBareNullOneOfOptions(this OpenApiDocument document)
         => OpenApiSchemaGraphTransformer.TransformDocumentSchemas(document, RemoveBareNullOneOfOptions);
 
-    static IOpenApiSchema? RemoveBareNullOneOfOptions(IOpenApiSchema? schema)
+    internal static IOpenApiSchema? RemoveBareNullOneOfOptions(IOpenApiSchema? schema)
     {
         if (schema is not OpenApiSchema concreteSchema || concreteSchema.OneOf is not { Count: > 0 } oneOf)
             return schema;
@@ -74,7 +74,12 @@ static class DocumentSchemaNormalizer
         }
 
         if (nullOptionCount == 1 && nonNullOptions.Count == 1 && TryCreateNullableArraySchema(nonNullOptions[0]) is { } nullableArraySchema)
+        {
+            // A patch field's annotations live on the oneOf wrapper and take precedence over the array component.
+            nullableArraySchema.ApplyPropertyAnnotations(concreteSchema.Description, concreteSchema.Examples);
+
             return nullableArraySchema;
+        }
 
         if (concreteSchema.Type.HasValue)
             concreteSchema.Type = concreteSchema.Type.Value | JsonSchemaType.Null;

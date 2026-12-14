@@ -1,8 +1,5 @@
 using FastEndpoints;
-using FastEndpoints.OpenApi;
 using FluentValidation;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.TestHost;
 
 namespace OpenApi;
 
@@ -12,60 +9,25 @@ public class XmlDocValidatedRequestTests
     [Fact]
     public async Task validated_request_properties_keep_summaries_and_examples()
     {
-        var previousRoutePrefix = Config.EpOpts.RoutePrefix;
-        var previousFilter = Config.EpOpts.Filter;
-        var previousConfigurator = Config.EpOpts.Configurator;
+        using var hostScope = new RequestHostScope();
+        await using var app = RequestHost.Build(type => type == typeof(TicketEndpoint));
+        using var client = await RequestHost.StartAsync(app);
 
-        try
+        await foreach (var document in RequestHost.FetchDocumentTwiceAsync(client))
         {
-            using var globalState = new HostGlobalStateScope();
-            Config.EpOpts.RoutePrefix = null;
-            Config.EpOpts.Filter = null;
-            Config.EpOpts.Configurator = null;
-            var builder = WebApplication.CreateBuilder();
-            builder.WebHost.UseTestServer();
-            builder.Services.AddFastEndpoints(o =>
+            var body = document["paths"]!["/validated-tickets/{id}"]!["put"]!["requestBody"]!["content"]!["application/json"]!["schema"]!;
+            var properties = document.ResolveSchema(body)["properties"]!;
+
+            foreach (var (name, expected) in new[] { ("day", "\"2026-10-06\""), ("status", "1"), ("home", "{\"city\":\"Berlin\"}"), ("codes", "[\"A1\"]") })
             {
-                o.DisableAutoDiscovery = true;
-                o.Assemblies = [typeof(XmlDocValidatedRequestTests).Assembly];
-                o.Filter = type => type == typeof(TicketEndpoint);
-            });
-            builder.Services.OpenApiDocument(o => o.DocumentName = "v1");
-
-            await using var app = builder.Build();
-            app.UseFastEndpoints();
-            app.MapOpenApi();
-            await app.StartAsync();
-            using var client = app.GetTestClient();
-
-            for (var i = 0; i < 2; i++)
-            {
-                var document = JsonNode.Parse(await client.GetStringAsync("/openapi/v1.json"))!;
-                var body = document["paths"]!["/validated-tickets/{id}"]!["put"]!["requestBody"]!["content"]!["application/json"]!["schema"]!;
-                var properties = Resolve(document, body)["properties"]!;
-
-                foreach (var (name, expected) in new[] { ("day", "\"2026-10-06\""), ("status", "1"), ("home", "{\"city\":\"Berlin\"}"), ("codes", "[\"A1\"]") })
-                {
-                    var property = properties[name]!;
-                    var example = property["examples"]?[0];
-                    (property["description"]?.GetValue<string>()).ShouldBe($"The {name} property.");
-                    example.ShouldNotBeNull(name);
-                    example.ToJsonString().ShouldBe(expected, name);
-                }
+                var property = properties[name]!;
+                var example = property["examples"]?[0];
+                (property["description"]?.GetValue<string>()).ShouldBe($"The {name} property.");
+                example.ShouldNotBeNull(name);
+                example.ToJsonString().ShouldBe(expected, name);
             }
         }
-        finally
-        {
-            Config.EpOpts.RoutePrefix = previousRoutePrefix;
-            Config.EpOpts.Filter = previousFilter;
-            Config.EpOpts.Configurator = previousConfigurator;
-        }
     }
-
-    static JsonNode Resolve(JsonNode document, JsonNode schema)
-        => schema["$ref"]?.GetValue<string>() is { } reference
-               ? document["components"]!["schemas"]![reference.Split('/')[^1]]!
-               : schema;
 
     public sealed class TicketRequest
     {

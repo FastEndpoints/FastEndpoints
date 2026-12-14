@@ -83,10 +83,10 @@ static class DocumentSchemaHelpers
                 if (nested is not OpenApiSchema { Metadata: { } metadata } concrete)
                     return;
 
-                if (metadata.TryGetValue("x-ref-description", out var description) && description is string propertySummary)
+                if (metadata.TryGetValue(SchemaMetadata.RefDescription, out var description) && description is string propertySummary)
                     concrete.Description = propertySummary;
 
-                if (metadata.TryGetValue("x-ref-example", out var example) && example is JsonNode propertyExample)
+                if (metadata.TryGetValue(SchemaMetadata.RefExample, out var example) && example is JsonNode propertyExample)
                     concrete.Examples = [propertyExample];
             });
             schemas.TryAdd(refId, schema);

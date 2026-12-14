@@ -59,6 +59,7 @@ public static class Extensions
                 apiOptions.AddSchemaTransformer(new HiddenPropertySchemaTransformer(opts, sharedCtx));
                 apiOptions.AddSchemaTransformer(new ToHeaderPropertySchemaTransformer(opts, sharedCtx));
                 apiOptions.AddSchemaTransformer(new EnumSchemaTransformer(sharedCtx));
+                apiOptions.AddSchemaTransformer<PatchSchemaTransformer>();
                 apiOptions.AddSchemaTransformer<XmlDocSchemaTransformer>();
 
                 if (opts.UseOneOfForPolymorphism)

@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
 using FluentValidation;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Json;
@@ -126,7 +127,7 @@ public static class Factory
         ctx.RequestServices = collection.BuildServiceProvider();
         ServiceResolver.Instance.Resolve<IHttpContextAccessor>().HttpContext = ctx;
         if (ctx.RequestServices.GetService<IOptions<JsonOptions>>()?.Value.SerializerOptions is { } serializerOpts)
-            Cfg.SerOpts.Options = new(serializerOpts);
+            Cfg.SerOpts.Options = new JsonSerializerOptions(serializerOpts).ConfigurePatch();
     }
 
     /// <summary>

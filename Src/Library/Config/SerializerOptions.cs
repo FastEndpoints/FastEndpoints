@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Http;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -12,6 +13,8 @@ namespace FastEndpoints;
 [UnconditionalSuppressMessage("aot", "IL2026"), UnconditionalSuppressMessage("aot", "IL3050")]
 public sealed class SerializerOptions
 {
+    static readonly ConditionalWeakTable<JsonSerializerContext, JsonSerializerOptions> _contextOptions = new();
+
     string? _characterEncoding = "utf-8";
     string _jsonContentType = "application/json; charset=utf-8";
     string _problemJsonContentType = "application/problem+json; charset=utf-8";
@@ -19,7 +22,7 @@ public sealed class SerializerOptions
     /// <summary>
     /// the json serializer options
     /// </summary>
-    public JsonSerializerOptions Options { get; internal set; } = new(); //should only be set from MapFastEndpoints() during startup
+    public JsonSerializerOptions Options { get; internal set; } = new JsonSerializerOptions().ConfigurePatch(); //should only be set from MapFastEndpoints() during startup
 
     /// <summary>
     /// this is the field name used for adding serializer errors when the serializer throws due to bad json input and the error is not concerning a
@@ -62,7 +65,7 @@ public sealed class SerializerOptions
         = (req, tReqDto, jCtx, cancellation)
               => req.ReadFromJsonAsync(
                   type: tReqDto,
-                  options: jCtx?.Options ?? SerOpts.Options,
+                  options: GetOptions(jCtx),
                   cancellationToken: cancellation);
 
     /// <summary>
@@ -92,9 +95,15 @@ public sealed class SerializerOptions
                      ? Task.CompletedTask
                      : rsp.WriteAsJsonAsync(
                          value: dto,
-                         options: jCtx?.Options ?? SerOpts.Options,
+                         options: GetOptions(jCtx),
                          contentType: GetContentTypeWithCharset(contentType),
                          cancellationToken: cancellation);
+
+    // Endpoint contexts own read-only options. Apply the same patch contract to a copy once per context.
+    static JsonSerializerOptions GetOptions(JsonSerializerContext? context)
+        => context is null
+               ? SerOpts.Options
+               : _contextOptions.GetValue(context, static ctx => new JsonSerializerOptions(ctx.Options).ConfigurePatch());
 
     static string GetContentTypeWithCharset(string contentType)
         => contentType switch

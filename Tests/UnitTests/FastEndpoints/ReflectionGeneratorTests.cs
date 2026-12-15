@@ -11,11 +11,13 @@ namespace Generator;
 
 public class ReflectionGeneratorTests
 {
-    [Fact]
-    public void request_dto_property_emits_getter_delegate()
+    [Theory]
+    [InlineData("set", true)]
+    [InlineData("init", false)]
+    public void request_property_emits_getter_and_only_writable_setter(string accessor, bool expectSetter)
     {
-        const string source =
-            """
+        var result = Run(
+            $$"""
             using System.Threading;
             using System.Threading.Tasks;
             using FastEndpoints;
@@ -24,7 +26,7 @@ public class ReflectionGeneratorTests
 
             public class MyRequest
             {
-                public string Name { get; set; } = string.Empty;
+                public string Name { get; {{accessor}}; } = string.Empty;
             }
 
             public class MyEndpoint : Endpoint<MyRequest, string>
@@ -33,16 +35,14 @@ public class ReflectionGeneratorTests
 
                 public override Task HandleAsync(MyRequest req, CancellationToken ct) => Task.CompletedTask;
             }
-            """;
+            """);
 
-        var generated = RunGenerator(source, out var diagnostics, out var outputCompilation);
-
-        diagnostics.ShouldBeEmpty();
-        outputCompilation.GetDiagnostics()
-                         .Where(d => d.Severity == DiagnosticSeverity.Error)
-                         .ShouldBeEmpty();
-        generated.ShouldContain("Getter = dto => ((t0)dto).Name");
-        generated.ShouldContain("Setter = (dto, val) => ((t0)dto).Name = (string)val!");
+        AssertCompiles(result);
+        result.Generated.ShouldContain("Getter = dto => ((t0)dto).Name");
+        if (expectSetter)
+            result.Generated.ShouldContain("Setter = (dto, val) => ((t0)dto).Name = (string)val!");
+        else
+            result.Generated.ShouldNotContain("Setter =");
     }
 
     [Fact]
@@ -88,45 +88,14 @@ public class ReflectionGeneratorTests
         result.Generated.ShouldNotContain("// global::FastEndpoints.EmptyRequest");
     }
 
-    [Fact]
-    public void init_only_request_dto_property_emits_getter_without_setter()
+    [Theory]
+    [InlineData("A")]
+    [InlineData("""tenant\"a""")]
+    [InlineData("""tenant\\path""")]
+    public void keyed_service_literal_is_preserved_in_compilable_output(string escapedKey)
     {
-        const string source =
-            """
-            using System.Threading;
-            using System.Threading.Tasks;
-            using FastEndpoints;
-
-            namespace TestApp;
-
-            public class MyRequest
-            {
-                public string Name { get; init; } = string.Empty;
-            }
-
-            public class MyEndpoint : Endpoint<MyRequest, string>
-            {
-                public override void Configure() { }
-
-                public override Task HandleAsync(MyRequest req, CancellationToken ct) => Task.CompletedTask;
-            }
-            """;
-
-        var generated = RunGenerator(source, out var diagnostics, out var outputCompilation);
-
-        diagnostics.ShouldBeEmpty();
-        outputCompilation.GetDiagnostics()
-                         .Where(d => d.Severity == DiagnosticSeverity.Error)
-                         .ShouldBeEmpty();
-        generated.ShouldContain("Getter = dto => ((t0)dto).Name");
-        generated.ShouldNotContain("Setter =");
-    }
-
-    [Fact]
-    public void endpoint_without_request_keyed_service_property_is_emitted()
-    {
-        const string source =
-            """
+        var result = Run(
+            $$"""
             using System.Threading;
             using System.Threading.Tasks;
             using FastEndpoints;
@@ -135,18 +104,16 @@ public class ReflectionGeneratorTests
 
             public class MyEndpoint : EndpointWithoutRequest<string>
             {
-                [KeyedService("A")]
+                [KeyedService("{{escapedKey}}")]
                 public object MyService { get; set; } = default!;
 
                 public override Task HandleAsync(CancellationToken ct) => Task.CompletedTask;
             }
-            """;
+            """);
 
-        var generated = RunGenerator(source, out var diagnostics);
-
-        diagnostics.ShouldBeEmpty();
-        generated.ShouldContain("ServiceKey = \"A\"");
-        generated.ShouldContain("MyEndpoint");
+        AssertCompiles(result);
+        result.Generated.ShouldContain($"ServiceKey = \"{escapedKey}\"");
+        result.Generated.ShouldContain("MyEndpoint");
     }
 
     [Fact]
@@ -173,11 +140,11 @@ public class ReflectionGeneratorTests
             }
             """;
 
-        var generated = RunGenerator(source, out var diagnostics);
+        var result = Run(source);
 
-        diagnostics.ShouldBeEmpty();
-        generated.ShouldContain("ServiceKey = \"B\"");
-        generated.ShouldContain("MyEndpoint");
+        AssertCompiles(result);
+        result.Generated.ShouldContain("ServiceKey = \"B\"");
+        result.Generated.ShouldContain("MyEndpoint");
     }
 
     [Fact]
@@ -200,95 +167,12 @@ public class ReflectionGeneratorTests
             }
             """;
 
-        var generated = RunGenerator(source, out var diagnostics);
+        var result = Run(source);
 
-        diagnostics.ShouldBeEmpty();
-        generated.ShouldContain("ServiceKey = \"KEY\"");
-        generated.ShouldNotContain("Setter =");
-        generated.ShouldContain("MyEndpoint");
-    }
-
-    [Fact]
-    public void service_key_with_embedded_quote_is_escaped_in_generated_code()
-    {
-        const string source =
-            """
-            using System.Threading;
-            using System.Threading.Tasks;
-            using FastEndpoints;
-
-            namespace TestApp;
-
-            public class MyEndpoint : EndpointWithoutRequest<string>
-            {
-                [KeyedService("tenant\"a")]
-                public object MyService { get; set; } = default!;
-
-                public override Task HandleAsync(CancellationToken ct) => Task.CompletedTask;
-            }
-            """;
-
-        var generated = RunGenerator(source, out var diagnostics);
-
-        diagnostics.ShouldBeEmpty();
-        // FormatLiteral emits the verbatim C# string literal, e.g. "tenant\"a"
-        generated.ShouldContain(@"ServiceKey = ""tenant\""a""");
-        generated.ShouldContain("MyEndpoint");
-    }
-
-    [Fact]
-    public void service_key_with_backslash_is_escaped_in_generated_code()
-    {
-        const string source =
-            """
-            using System.Threading;
-            using System.Threading.Tasks;
-            using FastEndpoints;
-
-            namespace TestApp;
-
-            public class MyEndpoint : EndpointWithoutRequest<string>
-            {
-                [KeyedService("tenant\\path")]
-                public object MyService { get; set; } = default!;
-
-                public override Task HandleAsync(CancellationToken ct) => Task.CompletedTask;
-            }
-            """;
-
-        var generated = RunGenerator(source, out var diagnostics);
-
-        diagnostics.ShouldBeEmpty();
-        generated.ShouldContain(@"ServiceKey = ""tenant\\path""");
-        generated.ShouldContain("MyEndpoint");
-    }
-
-    [Fact]
-    public void generated_code_with_escaped_key_compiles_without_errors()
-    {
-        const string source =
-            """
-            using System.Threading;
-            using System.Threading.Tasks;
-            using FastEndpoints;
-
-            namespace TestApp;
-
-            public class MyEndpoint : EndpointWithoutRequest<string>
-            {
-                [KeyedService("tenant\"a")]
-                public object MyService { get; set; } = default!;
-
-                public override Task HandleAsync(CancellationToken ct) => Task.CompletedTask;
-            }
-            """;
-
-        RunGenerator(source, out var diagnostics, out var outputCompilation);
-
-        diagnostics.ShouldBeEmpty();
-        outputCompilation.GetDiagnostics()
-                         .Where(d => d.Severity == DiagnosticSeverity.Error)
-                         .ShouldBeEmpty();
+        AssertCompiles(result);
+        result.Generated.ShouldContain("ServiceKey = \"KEY\"");
+        result.Generated.ShouldNotContain("Setter =");
+        result.Generated.ShouldContain("MyEndpoint");
     }
 
     [Fact]
@@ -319,11 +203,11 @@ public class ReflectionGeneratorTests
             }
             """;
 
-        var generated = RunGenerator(source, out var diagnostics);
+        var result = Run(source);
 
-        diagnostics.ShouldBeEmpty();
-        generated.ShouldNotContain("NOT_FASTENDPOINTS");
-        generated.ShouldContain("MyEndpoint");
+        AssertCompiles(result);
+        result.Generated.ShouldNotContain("NOT_FASTENDPOINTS");
+        result.Generated.ShouldContain("MyEndpoint");
     }
 
     [Fact]
@@ -346,55 +230,13 @@ public class ReflectionGeneratorTests
         GeneratorTestHarness.AssertCompiles(result);
     }
 
-    [Fact]
-    public void record_only_source_emits_empty_reflection_registration()
+    [Theory]
+    [InlineData("public record Request(string Name);")]
+    [InlineData("public class Request<T> { public T Value { get; set; } = default!; }")]
+    [InlineData("public class Request { public string Name { get; set; } = \"\"; }")]
+    public void non_endpoint_declarations_emit_empty_reflection_registration(string declaration)
     {
-        const string source =
-            """
-            namespace MyApp;
-
-            public record Request(string Name);
-            """;
-
-        var result = Run(source);
-
-        AssertRegistration(result, "TestApp", "TestApp", empty: true);
-        result.Generated.ShouldNotContain("namespace MyApp;");
-    }
-
-    [Fact]
-    public void generic_class_only_source_emits_empty_reflection_registration()
-    {
-        const string source =
-            """
-            namespace MyApp;
-
-            public class Request<T>
-            {
-                public T Value { get; set; } = default!;
-            }
-            """;
-
-        var result = Run(source);
-
-        AssertRegistration(result, "TestApp", "TestApp", empty: true);
-        result.Generated.ShouldNotContain("namespace MyApp;");
-    }
-
-    [Fact]
-    public void class_without_endpoint_emits_empty_reflection_registration()
-    {
-        const string source =
-            """
-            namespace MyApp;
-
-            public class Request
-            {
-                public string Name { get; set; } = "";
-            }
-            """;
-
-        var result = Run(source);
+        var result = Run($"namespace MyApp; {declaration}");
 
         AssertRegistration(result, "TestApp", "TestApp", empty: true);
         result.Generated.ShouldNotContain("namespace MyApp;");
@@ -445,33 +287,12 @@ public class ReflectionGeneratorTests
     [Theory]
     [InlineData("My-App.Host", "My_App.Host", "MyAppHost")]
     [InlineData("My..App--x", "My._.App_x", "MyAppx")]
-    public void assembly_name_is_sanitized_for_namespace_and_registration_method(string assemblyName, string expectedNamespace, string expectedMethod)
+    [InlineData(null, "Assembly", "Assembly")]
+    public void assembly_name_is_sanitized_for_namespace_and_registration_method(string? assemblyName, string expectedNamespace, string expectedMethod)
     {
-        const string source =
-            """
-            namespace MyApp;
-
-            public record Request(string Name);
-            """;
-
-        var result = Run(source, assemblyName);
+        var result = Run("namespace MyApp; public record Request(string Name);", assemblyName);
 
         AssertRegistration(result, expectedNamespace, expectedMethod, empty: true);
-    }
-
-    [Fact]
-    public void null_assembly_name_falls_back_to_assembly()
-    {
-        const string source =
-            """
-            namespace MyApp;
-
-            public record Request(string Name);
-            """;
-
-        var result = Run(source, null);
-
-        AssertRegistration(result, "Assembly", "Assembly", empty: true);
     }
 
     [Fact]
@@ -1816,21 +1637,6 @@ public class ReflectionGeneratorTests
 
     static void AssertCompiles(GeneratorTestResult result)
         => GeneratorTestHarness.AssertCompiles(result);
-
-    static string RunGenerator(string source, out ImmutableArray<Diagnostic> generatorDiagnostics)
-        => RunGenerator(source, out generatorDiagnostics, out _);
-
-    static string RunGenerator(
-        string source,
-        out ImmutableArray<Diagnostic> generatorDiagnostics,
-        out Compilation outputCompilation)
-    {
-        var result = Run(source);
-        generatorDiagnostics = result.Diagnostics;
-        outputCompilation = result.Output;
-
-        return result.Generated;
-    }
 
     static GeneratorTestResult Run(string source, string? assemblyName = "TestApp")
         => GeneratorTestHarness.Run<ReflectionGenerator>([source], _references, assemblyName, hintFileName: "ReflectionData.g.cs");

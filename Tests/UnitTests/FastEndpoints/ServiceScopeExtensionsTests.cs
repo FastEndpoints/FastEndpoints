@@ -7,221 +7,52 @@ namespace ServiceScopeExtensionsTests;
 public class ServiceScopeExtensionsTests
 {
     [Fact]
-    public void TryResolve_Generic_ReturnsServiceWhenRegistered()
+    public void Resolve_And_TryResolve_Return_The_Scoped_Instance_For_Each_Registration()
     {
-        var services = new ServiceCollection();
-        services.AddScoped<IScopedService, ScopedServiceImpl>();
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-        var service = scope.TryResolve<IScopedService>();
-
-        service.ShouldNotBeNull();
-        service.ShouldBeOfType<ScopedServiceImpl>();
-    }
-
-    [Fact]
-    public void TryResolve_Generic_ReturnsNullWhenNotRegistered()
-    {
-        var services = new ServiceCollection();
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-        var service = scope.TryResolve<IScopedService>();
-
-        service.ShouldBeNull();
-    }
-
-    [Fact]
-    public void TryResolve_NonGeneric_ReturnsServiceWhenRegistered()
-    {
-        var services = new ServiceCollection();
-        services.AddScoped<IScopedService, ScopedServiceImpl>();
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-        var service = scope.TryResolve(typeof(IScopedService));
-
-        service.ShouldNotBeNull();
-        service.ShouldBeOfType<ScopedServiceImpl>();
-    }
-
-    [Fact]
-    public void TryResolve_NonGeneric_ReturnsNullWhenNotRegistered()
-    {
-        var services = new ServiceCollection();
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-        var service = scope.TryResolve(typeof(IScopedService));
-
-        service.ShouldBeNull();
-    }
-
-    [Fact]
-    public void Resolve_Generic_ResolvesRegisteredService()
-    {
-        var services = new ServiceCollection();
-        services.AddScoped<IScopedService, ScopedServiceImpl>();
-        var provider = services.BuildServiceProvider();
-
+        using var provider = new ServiceCollection()
+                             .AddScoped<IScopedService, ScopedServiceImpl>()
+                             .AddKeyedScoped<IScopedService, ScopedServiceImpl>("myKey")
+                             .BuildServiceProvider();
         using var scope = provider.CreateScope();
         var service = scope.Resolve<IScopedService>();
+        var keyed = scope.Resolve<IScopedService>("myKey");
 
-        service.ShouldNotBeNull();
         service.ShouldBeOfType<ScopedServiceImpl>();
+        keyed.ShouldBeOfType<ScopedServiceImpl>();
+        keyed.ShouldNotBeSameAs(service);
+
+        scope.Resolve<IScopedService>().ShouldBeSameAs(service);
+        scope.Resolve(typeof(IScopedService)).ShouldBeSameAs(service);
+        scope.TryResolve<IScopedService>().ShouldBeSameAs(service);
+        scope.TryResolve(typeof(IScopedService)).ShouldBeSameAs(service);
+
+        scope.Resolve(typeof(IScopedService), "myKey").ShouldBeSameAs(keyed);
+        scope.TryResolve<IScopedService>("myKey").ShouldBeSameAs(keyed);
+        scope.TryResolve(typeof(IScopedService), "myKey").ShouldBeSameAs(keyed);
     }
 
     [Fact]
-    public void Resolve_Generic_ThrowsWhenNotRegistered()
+    public void TryResolve_Returns_Null_For_Missing_Services()
     {
-        var services = new ServiceCollection();
-        var provider = services.BuildServiceProvider();
+        using var provider = new ServiceCollection().BuildServiceProvider();
+        using var scope = provider.CreateScope();
 
+        scope.TryResolve<IScopedService>().ShouldBeNull();
+        scope.TryResolve(typeof(IScopedService)).ShouldBeNull();
+        scope.TryResolve<IScopedService>("myKey").ShouldBeNull();
+        scope.TryResolve(typeof(IScopedService), "myKey").ShouldBeNull();
+    }
+
+    [Fact]
+    public void Resolve_Throws_For_Missing_Services()
+    {
+        using var provider = new ServiceCollection().BuildServiceProvider();
         using var scope = provider.CreateScope();
 
         Assert.Throws<InvalidOperationException>(() => scope.Resolve<IScopedService>());
-    }
-
-    [Fact]
-    public void Resolve_NonGeneric_ResolvesRegisteredService()
-    {
-        var services = new ServiceCollection();
-        services.AddScoped<IScopedService, ScopedServiceImpl>();
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-        var service = scope.Resolve(typeof(IScopedService));
-
-        service.ShouldNotBeNull();
-        service.ShouldBeOfType<ScopedServiceImpl>();
-    }
-
-    [Fact]
-    public void Resolve_NonGeneric_ThrowsWhenNotRegistered()
-    {
-        var services = new ServiceCollection();
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-
         Assert.Throws<InvalidOperationException>(() => scope.Resolve(typeof(IScopedService)));
-    }
-
-    [Fact]
-    public void TryResolve_GenericWithKeyName_ReturnsKeyedServiceWhenRegistered()
-    {
-        var services = new ServiceCollection();
-        services.AddKeyedScoped<IScopedService, ScopedServiceImpl>("myKey");
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-        var service = scope.TryResolve<IScopedService>("myKey");
-
-        service.ShouldNotBeNull();
-        service.ShouldBeOfType<ScopedServiceImpl>();
-    }
-
-    [Fact]
-    public void TryResolve_GenericWithKeyName_ReturnsNullWhenNotRegistered()
-    {
-        var services = new ServiceCollection();
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-        var service = scope.TryResolve<IScopedService>("myKey");
-
-        service.ShouldBeNull();
-    }
-
-    [Fact]
-    public void TryResolve_NonGenericWithKeyName_ReturnsKeyedServiceWhenRegistered()
-    {
-        var services = new ServiceCollection();
-        services.AddKeyedScoped<IScopedService, ScopedServiceImpl>("myKey");
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-        var service = scope.TryResolve(typeof(IScopedService), "myKey");
-
-        service.ShouldNotBeNull();
-        service.ShouldBeOfType<ScopedServiceImpl>();
-    }
-
-    [Fact]
-    public void TryResolve_NonGenericWithKeyName_ReturnsNullWhenNotRegistered()
-    {
-        var services = new ServiceCollection();
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-        var service = scope.TryResolve(typeof(IScopedService), "myKey");
-
-        service.ShouldBeNull();
-    }
-
-    [Fact]
-    public void Resolve_GenericWithKeyName_ResolvesKeyedService()
-    {
-        var services = new ServiceCollection();
-        services.AddKeyedScoped<IScopedService, ScopedServiceImpl>("myKey");
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-        var service = scope.Resolve<IScopedService>("myKey");
-
-        service.ShouldNotBeNull();
-        service.ShouldBeOfType<ScopedServiceImpl>();
-    }
-
-    [Fact]
-    public void Resolve_GenericWithKeyName_ThrowsWhenNotRegistered()
-    {
-        var services = new ServiceCollection();
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-
         Assert.Throws<InvalidOperationException>(() => scope.Resolve<IScopedService>("myKey"));
-    }
-
-    [Fact]
-    public void Resolve_NonGenericWithKeyName_ResolvesKeyedService()
-    {
-        var services = new ServiceCollection();
-        services.AddKeyedScoped<IScopedService, ScopedServiceImpl>("myKey");
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-        var service = scope.Resolve(typeof(IScopedService), "myKey");
-
-        service.ShouldNotBeNull();
-        service.ShouldBeOfType<ScopedServiceImpl>();
-    }
-
-    [Fact]
-    public void Resolve_NonGenericWithKeyName_ThrowsWhenNotRegistered()
-    {
-        var services = new ServiceCollection();
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-
         Assert.Throws<InvalidOperationException>(() => scope.Resolve(typeof(IScopedService), "myKey"));
-    }
-
-    [Fact]
-    public void ScopedService_ReturnsSameInstanceWithinScope()
-    {
-        var services = new ServiceCollection();
-        services.AddScoped<IScopedService, ScopedServiceImpl>();
-        var provider = services.BuildServiceProvider();
-
-        using var scope = provider.CreateScope();
-        var service1 = scope.Resolve<IScopedService>();
-        var service2 = scope.Resolve<IScopedService>();
-
-        service1.ShouldBeSameAs(service2);
     }
 
     [Fact]
@@ -229,7 +60,7 @@ public class ServiceScopeExtensionsTests
     {
         var services = new ServiceCollection();
         services.AddScoped<IScopedService, ScopedServiceImpl>();
-        var provider = services.BuildServiceProvider();
+        using var provider = services.BuildServiceProvider();
 
         IScopedService service1;
         IScopedService service2;

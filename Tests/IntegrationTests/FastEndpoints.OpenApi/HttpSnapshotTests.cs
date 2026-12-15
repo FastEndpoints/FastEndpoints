@@ -2,92 +2,24 @@ namespace OpenApi;
 
 public class HttpSnapshotTests(Fixture App) : TestBase<Fixture>
 {
-    //NOTE: matching against verified .http files in the project root vs latest generated content.
-    //      to update the golden master (verified .http files), just set '_updateSnapshots = true' and run the tests.
-    //      don't forget to 'false' afterward. because if you don't you're always comparing against newly generated output.
     static readonly bool _updateSnapshots = false;
 
-    [Fact]
-    public async Task release_0_doc()
+    [Theory]
+    [InlineData("Initial Release", "release-0.http")]
+    [InlineData("Release 1.0", "release-1.http")]
+    [InlineData("Release 2.0", "release-2.http")]
+    [InlineData("ReleaseVersioning - v0", "release-versioning-v0.http")]
+    [InlineData("ReleaseVersioning - v1", "release-versioning-v1.http")]
+    [InlineData("ReleaseVersioning - v2", "release-versioning-v2.http")]
+    [InlineData("ReleaseVersioning - v3", "release-versioning-v3.http")]
+    public async Task release_http_matches_snapshot(string document, string fileName)
     {
-        var http = await App.GetHttpFileContentAsync("Initial Release", Cancellation);
+        var http = await App.GetHttpFileContentAsync(document, Cancellation);
 
-        if (await UpdateSnapshotIfEnabled("release-0.http", http))
+        if (await UpdateSnapshotIfEnabled(fileName, http))
             Assert.Fail("Snapshot updated! Turn off snapshot updating to run tests...");
 
-        var snapshot = await File.ReadAllTextAsync(SnapshotFiles.ForFramework("release-0.http"), Cancellation);
-        Assert.Equal(Normalize(snapshot), Normalize(http));
-    }
-
-    [Fact]
-    public async Task release_1_doc()
-    {
-        var http = await App.GetHttpFileContentAsync("Release 1.0", Cancellation);
-
-        if (await UpdateSnapshotIfEnabled("release-1.http", http))
-            Assert.Fail("Snapshot updated! Turn off snapshot updating to run tests...");
-
-        var snapshot = await File.ReadAllTextAsync(SnapshotFiles.ForFramework("release-1.http"), Cancellation);
-        Assert.Equal(Normalize(snapshot), Normalize(http));
-    }
-
-    [Fact]
-    public async Task release_2_doc()
-    {
-        var http = await App.GetHttpFileContentAsync("Release 2.0", Cancellation);
-
-        if (await UpdateSnapshotIfEnabled("release-2.http", http))
-            Assert.Fail("Snapshot updated! Turn off snapshot updating to run tests...");
-
-        var snapshot = await File.ReadAllTextAsync(SnapshotFiles.ForFramework("release-2.http"), Cancellation);
-        Assert.Equal(Normalize(snapshot), Normalize(http));
-    }
-
-    [Fact]
-    public async Task release_versioning_v0()
-    {
-        var http = await App.GetHttpFileContentAsync("ReleaseVersioning - v0", Cancellation);
-
-        if (await UpdateSnapshotIfEnabled("release-versioning-v0.http", http))
-            Assert.Fail("Snapshot updated! Turn off snapshot updating to run tests...");
-
-        var snapshot = await File.ReadAllTextAsync(SnapshotFiles.ForFramework("release-versioning-v0.http"), Cancellation);
-        Assert.Equal(Normalize(snapshot), Normalize(http));
-    }
-
-    [Fact]
-    public async Task release_versioning_v1()
-    {
-        var http = await App.GetHttpFileContentAsync("ReleaseVersioning - v1", Cancellation);
-
-        if (await UpdateSnapshotIfEnabled("release-versioning-v1.http", http))
-            Assert.Fail("Snapshot updated! Turn off snapshot updating to run tests...");
-
-        var snapshot = await File.ReadAllTextAsync(SnapshotFiles.ForFramework("release-versioning-v1.http"), Cancellation);
-        Assert.Equal(Normalize(snapshot), Normalize(http));
-    }
-
-    [Fact]
-    public async Task release_versioning_v2()
-    {
-        var http = await App.GetHttpFileContentAsync("ReleaseVersioning - v2", Cancellation);
-
-        if (await UpdateSnapshotIfEnabled("release-versioning-v2.http", http))
-            Assert.Fail("Snapshot updated! Turn off snapshot updating to run tests...");
-
-        var snapshot = await File.ReadAllTextAsync(SnapshotFiles.ForFramework("release-versioning-v2.http"), Cancellation);
-        Assert.Equal(Normalize(snapshot), Normalize(http));
-    }
-
-    [Fact]
-    public async Task release_versioning_v3()
-    {
-        var http = await App.GetHttpFileContentAsync("ReleaseVersioning - v3", Cancellation);
-
-        if (await UpdateSnapshotIfEnabled("release-versioning-v3.http", http))
-            Assert.Fail("Snapshot updated! Turn off snapshot updating to run tests...");
-
-        var snapshot = await File.ReadAllTextAsync(SnapshotFiles.ForFramework("release-versioning-v3.http"), Cancellation);
+        var snapshot = await File.ReadAllTextAsync(SnapshotFiles.ForFramework(fileName), Cancellation);
         Assert.Equal(Normalize(snapshot), Normalize(http));
     }
 

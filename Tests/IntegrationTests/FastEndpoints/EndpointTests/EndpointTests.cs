@@ -205,24 +205,21 @@ public class EndpointTests(Sut App) : TestBase<Sut>
         ex.Message.ShouldBe("Route param value missing for required param [{UserId}].");
     }
 
-    [Fact]
-    public async Task NonOptionalRouteParamWithoutContentTypeDoesNotReturnUnsupportedMediaType()
+    [Theory]
+    [InlineData("POST", "user/12345", "12345")]
+    [InlineData("POST", "offer/blah", "blah")]
+    [InlineData("PUT", "withdefault/hello", "hello")]
+    [InlineData("PUT", "withdefault", "World")]
+    [InlineData("PUT", "catchall/foo/bar/baz", "foo/bar/baz")]
+    [InlineData("PUT", "multiroute/full/1/bob", "1:bob")]
+    [InlineData("PUT", "regexconstraint/123", "123")]
+    public async Task RouteOnlyRequestBindsWithoutContentType(string method, string path, string expected)
     {
-        using var response = await App.Client.PostAsync("/api/test-cases/routing/user/12345", null);
+        using var request = new HttpRequestMessage(new HttpMethod(method), $"/api/test-cases/routing/{path}");
+        using var response = await App.Client.SendAsync(request, Cancellation);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        var content = await response.Content.ReadFromJsonAsync<string>();
-        content.ShouldBe("12345");
-    }
-
-    [Fact]
-    public async Task OptionalRouteParamWithoutContentTypeDoesNotReturnUnsupportedMediaType()
-    {
-        using var response = await App.Client.PostAsync("/api/test-cases/routing/offer/blah", null);
-
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        var content = await response.Content.ReadFromJsonAsync<string>();
-        content.ShouldBe("blah");
+        (await response.Content.ReadFromJsonAsync<string>(Cancellation)).ShouldBe(expected);
     }
 
     [Fact]
@@ -236,47 +233,6 @@ public class EndpointTests(Sut App) : TestBase<Sut>
     }
 
     [Fact]
-    public async Task DefaultValueRouteParamWithoutContentTypeDoesNotReturnUnsupportedMediaType()
-    {
-        using var response = await App.Client.PutAsync("/api/test-cases/routing/withdefault/hello", null);
-
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        var content = await response.Content.ReadFromJsonAsync<string>();
-        content.ShouldBe("hello");
-    }
-
-    [Fact]
-    public async Task DefaultValueRouteParamCanBeOmittedWithoutContentType()
-    {
-        using var response = await App.Client.PutAsync("/api/test-cases/routing/withdefault", null);
-
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        var content = await response.Content.ReadFromJsonAsync<string>();
-        content.ShouldBe("World");
-    }
-
-    [Fact]
-    public async Task CatchAllRouteParamWithoutContentTypeDoesNotReturnUnsupportedMediaType()
-    {
-        using var response = await App.Client.PutAsync("/api/test-cases/routing/catchall/foo/bar/baz", null);
-
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        var content = await response.Content.ReadFromJsonAsync<string>();
-        content.ShouldBe("foo/bar/baz");
-    }
-
-    [Fact]
-    public async Task MultiRouteEndpointWhereRouteMatchesAllPropsDoesNotReturnUnsupportedMediaType()
-    {
-        //the "full" route exposes both Id and Name as route params, so no body should be required
-        using var response = await App.Client.PutAsync("/api/test-cases/routing/multiroute/full/1/bob", null);
-
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        var content = await response.Content.ReadFromJsonAsync<string>();
-        content.ShouldBe("1:bob");
-    }
-
-    [Fact]
     public async Task MultiRouteEndpointWhereRouteDoesNotMatchAllPropsStillRequiresContentType()
     {
         //the "partial" route only exposes Id, not Name, so a body is genuinely required for Name.
@@ -287,41 +243,17 @@ public class EndpointTests(Sut App) : TestBase<Sut>
         response.StatusCode.ShouldBe(HttpStatusCode.UnsupportedMediaType);
     }
 
-    [Fact]
-    public async Task RegexConstraintWithEscapedBracesRouteParamWithoutContentTypeDoesNotReturnUnsupportedMediaType()
+    [Theory]
+    [InlineData(null, "default offer")]
+    [InlineData("blah blah!", "blah blah!")]
+    public async Task OptionalRouteParamUsesSuppliedValueOrDefault(string? value, string expected)
     {
-        //the route's regex constraint contains escaped "{{3}}" braces (a literal "{3}" quantifier).
-        //this guards against a naive brace scanner mistaking the escaped pair for the param delimiter
-        //and failing to recognize "Code" as a route param.
-        using var response = await App.Client.PutAsync("/api/test-cases/routing/regexconstraint/123", null);
-
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        var content = await response.Content.ReadFromJsonAsync<string>();
-        content.ShouldBe("123");
-    }
-
-    [Fact]
-    public async Task OptionalRouteParamWithNullValueReturnsDefaultValue()
-    {
-        var request = new OptionalRouteParamTest.Request(null);
+        var request = new OptionalRouteParamTest.Request(value);
 
         var (rsp, res) = await App.Client.POSTAsync<OptionalRouteParamTest, OptionalRouteParamTest.Request, string>(request);
 
         rsp.IsSuccessStatusCode.ShouldBeTrue();
-
-        res.ShouldBe("default offer");
-    }
-
-    [Fact]
-    public async Task OptionalRouteParamWithValueReturnsSentValue()
-    {
-        var request = new OptionalRouteParamTest.Request("blah blah!");
-
-        var (rsp, res) = await App.Client.POSTAsync<OptionalRouteParamTest, OptionalRouteParamTest.Request, string>(request);
-
-        rsp.IsSuccessStatusCode.ShouldBeTrue();
-
-        res.ShouldBe("blah blah!");
+        res.ShouldBe(expected);
     }
 
     [Fact]

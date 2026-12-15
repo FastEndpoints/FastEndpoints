@@ -7,6 +7,13 @@ tags: [test]
 
 # Testing
 
+## Test design and growth
+- Check existing tests first. Identify the distinct behavior or failure each new case protects. Avoid adding cases solely to raise a coverage percentage.
+- Extend an existing theory when only inputs and expected outcomes vary. Keep each case independently identifiable.
+- Assert observable outcomes of production code. Avoid duplicating its logic in fixtures or testing a fake, trivial property or framework behavior in isolation.
+- Keep setup proportional to the behavior. Share repeated setup where it clarifies the test and preserves isolation.
+- Before merging or removing tests, preserve unique assertions, meaningful boundaries and distinct execution paths such as Native AOT, framework versions, concurrency and storage failures. Matching line coverage alone cannot establish equivalence.
+
 ## Frameworks and layout
 | Piece | Detail |
 | --- | --- |

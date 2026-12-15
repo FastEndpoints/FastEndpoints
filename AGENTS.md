@@ -14,6 +14,7 @@ Match OKF depth to blast radius:
 
 - Local/small change: `.okf/index.md` + conventions/gotchas (and the matching task file if the surface is already documented).
 - Cross-cutting, public API, persistence, auth, contracts, or new surface: core set first (overview, architecture, code-map, conventions), then task-specific files (testing/workflows/dependencies/gotchas and any expanded files listed under Task-specific in `.okf/index.md`).
+- Before adding or substantially expanding tests, read and follow [Test design and growth](.okf/testing.md#test-design-and-growth).
 
 OKF guides; it does not replace checking source, tests, or manifests for exact behavior.
 

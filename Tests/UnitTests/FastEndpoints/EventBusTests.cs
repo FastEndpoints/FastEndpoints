@@ -11,19 +11,6 @@ namespace EventBus;
 public class EventBusTests
 {
     [Fact]
-    public async Task AbilityToFakeAnEventHandler()
-    {
-        var fakeHandler = A.Fake<IEventHandler<NewItemAddedToStock>>();
-
-        A.CallTo(() => fakeHandler.HandleAsync(A<NewItemAddedToStock>.Ignored, A<CancellationToken>.Ignored))
-         .Returns(Task.CompletedTask)
-         .Once();
-
-        var evnt = Factory.CreateEvent([fakeHandler]);
-        await evnt.PublishAsync(cancellation: TestContext.Current.CancellationToken);
-    }
-
-    [Fact]
     public async Task EventHandlersExecuteSuccessfully()
     {
         var logger = A.Fake<ILogger<NotifyCustomers>>();

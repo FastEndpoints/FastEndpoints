@@ -125,15 +125,6 @@ public class ParentPrefixIndexTests
         second.HasDataForPrefix("a").ShouldBeTrue();
     }
 
-    [Fact]
-    public void ParentPrefixIndex_Contains_MatchesLegacyForSampleKeys()
-    {
-        var index = ParentPrefixIndex.ForQuery(new QueryCollection(_sampleKeys.ToDictionary(k => k, _ => (StringValues)"1")));
-
-        foreach (var prefix in _candidatePrefixes)
-            index.Contains(prefix).ShouldBe(LegacyHasDataForPrefix(_sampleKeys, prefix), $"prefix: {prefix}");
-    }
-
     /// <summary>
     /// Previous FormValueSource / QueryValueSource algorithm (full key scan).
     /// </summary>

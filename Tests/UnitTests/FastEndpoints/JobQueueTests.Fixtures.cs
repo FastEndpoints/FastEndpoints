@@ -1,4 +1,3 @@
-using System.Linq.Expressions;
 using FastEndpoints;
 using static QueueTesting.QueueTestSupport;
 
@@ -6,7 +5,7 @@ namespace JobQueue;
 
 public partial class JobQueueTests
 {
-    sealed class BasicJob : IJobStorageRecord
+    class BasicJob : IJobStorageRecord
     {
         public string QueueID { get; set; } = "";
         public Guid TrackingID { get; set; }
@@ -14,17 +13,6 @@ public partial class JobQueueTests
         public DateTime ExecuteAfter { get; set; }
         public DateTime ExpireOn { get; set; }
         public bool IsComplete { get; set; }
-    }
-
-    sealed class DistributedJob : IJobStorageRecord
-    {
-        public string QueueID { get; set; } = "";
-        public Guid TrackingID { get; set; }
-        public object Command { get; set; } = null!;
-        public DateTime ExecuteAfter { get; set; }
-        public DateTime ExpireOn { get; set; }
-        public bool IsComplete { get; set; }
-        public DateTime DequeueAfter { get; set; }
     }
 
     sealed class RefillTestCommand : ICommand, IHasTrackingID
@@ -34,15 +22,7 @@ public partial class JobQueueTests
         public Guid TrackingID { get; set; }
     }
 
-    sealed class RefillTestRecord : IJobStorageRecord
-    {
-        public string QueueID { get; set; } = "";
-        public Guid TrackingID { get; set; }
-        public object Command { get; set; } = null!;
-        public DateTime ExecuteAfter { get; set; }
-        public DateTime ExpireOn { get; set; }
-        public bool IsComplete { get; set; }
-    }
+    sealed class RefillTestRecord : BasicJob;
 
     sealed class RefillTestStorage : IJobStorageProvider<RefillTestRecord>
     {
@@ -218,72 +198,6 @@ public partial class JobQueueTests
         public DateTime DequeueAfter { get; set; }
     }
 
-    sealed class DistributedJobStorage : IJobStorageProvider<DistributedJob>
-    {
-        readonly Lock _lock = new();
-        readonly List<DistributedJob> _jobs = [];
-
-        public bool DistributedJobProcessingEnabled => true;
-
-        public Task StoreJobAsync(DistributedJob record, CancellationToken ct)
-        {
-            lock (_lock)
-                _jobs.Add(record);
-
-            return Task.CompletedTask;
-        }
-
-        public Task<ICollection<DistributedJob>> GetNextBatchAsync(PendingJobSearchParams<DistributedJob> parameters)
-        {
-            var match = parameters.Match.Compile();
-            var now = DateTime.UtcNow;
-            var leaseTime = parameters.ExecutionTimeLimit == Timeout.InfiniteTimeSpan
-                                ? TimeSpan.FromMinutes(5)
-                                : parameters.ExecutionTimeLimit;
-
-            lock (_lock)
-            {
-                var results = _jobs
-                              .Where(match)
-                              .OrderBy(job => job.TrackingID)
-                              .Take(parameters.Limit)
-                              .ToArray();
-
-                foreach (var job in results)
-                    job.DequeueAfter = now + leaseTime;
-
-                return Task.FromResult<ICollection<DistributedJob>>(results);
-            }
-        }
-
-        public Task MarkJobAsCompleteAsync(DistributedJob record, CancellationToken ct)
-        {
-            lock (_lock)
-                record.IsComplete = true;
-
-            return Task.CompletedTask;
-        }
-
-        public Task CancelJobAsync(Guid trackingId, CancellationToken ct)
-        {
-            lock (_lock)
-                _jobs.Single(job => job.TrackingID == trackingId).IsComplete = true;
-
-            return Task.CompletedTask;
-        }
-
-        public Task OnHandlerExecutionFailureAsync(DistributedJob record, Exception exception, CancellationToken ct)
-        {
-            lock (_lock)
-                record.DequeueAfter = DateTime.MinValue;
-
-            return Task.CompletedTask;
-        }
-
-        public Task PurgeStaleJobsAsync(StaleJobSearchParams<DistributedJob> parameters)
-            => Task.CompletedTask;
-    }
-
     sealed class DistributedRefillStorage : IJobStorageProvider<DistributedRefillRecord>
     {
         readonly Lock _lock = new();
@@ -291,6 +205,9 @@ public partial class JobQueueTests
         readonly List<int> _requestedLimits = [];
 
         public bool DistributedJobProcessingEnabled => true;
+
+        public TaskCompletionSource<PendingJobSearchParams<DistributedRefillRecord>> FirstSearch { get; } =
+            NewSignal<PendingJobSearchParams<DistributedRefillRecord>>();
 
         public Task StoreJobAsync(DistributedRefillRecord record, CancellationToken ct)
         {
@@ -302,6 +219,7 @@ public partial class JobQueueTests
 
         public Task<ICollection<DistributedRefillRecord>> GetNextBatchAsync(PendingJobSearchParams<DistributedRefillRecord> parameters)
         {
+            FirstSearch.TrySetResult(parameters);
             var match = parameters.Match.Compile();
             var now = DateTime.UtcNow;
             var leaseTime = parameters.ExecutionTimeLimit == Timeout.InfiniteTimeSpan
@@ -472,15 +390,7 @@ public partial class JobQueueTests
         }
     }
 
-    sealed class ManualCancelTestRecord : IJobStorageRecord
-    {
-        public string QueueID { get; set; } = "";
-        public Guid TrackingID { get; set; }
-        public object Command { get; set; } = null!;
-        public DateTime ExecuteAfter { get; set; }
-        public DateTime ExpireOn { get; set; }
-        public bool IsComplete { get; set; }
-    }
+    sealed class ManualCancelTestRecord : BasicJob;
 
     sealed class CancelRaceTestCommand : ICommand, IHasTrackingID
     {
@@ -531,15 +441,7 @@ public partial class JobQueueTests
         }
     }
 
-    sealed class CancelRaceTestRecord : IJobStorageRecord
-    {
-        public string QueueID { get; set; } = "";
-        public Guid TrackingID { get; set; }
-        public object Command { get; set; } = null!;
-        public DateTime ExecuteAfter { get; set; }
-        public DateTime ExpireOn { get; set; }
-        public bool IsComplete { get; set; }
-    }
+    sealed class CancelRaceTestRecord : BasicJob;
 
     sealed class CancelRaceTestStorage : IJobStorageProvider<CancelRaceTestRecord>
     {
@@ -614,15 +516,7 @@ public partial class JobQueueTests
 
     sealed class BatchFailureTestCommand : ICommand { }
 
-    sealed class BatchFailureTestRecord : IJobStorageRecord
-    {
-        public string QueueID { get; set; } = "";
-        public Guid TrackingID { get; set; }
-        public object Command { get; set; } = null!;
-        public DateTime ExecuteAfter { get; set; }
-        public DateTime ExpireOn { get; set; }
-        public bool IsComplete { get; set; }
-    }
+    sealed class BatchFailureTestRecord : BasicJob;
 
     sealed class BatchFailureTestStorage : IJobStorageProvider<BatchFailureTestRecord>
     {
@@ -833,24 +727,16 @@ public partial class JobQueueTests
         public string Payload { get; set; } = "";
     }
 
-    sealed class ResultIgnoringTestRecord : IJobStorageRecord
-    {
-        public string QueueID { get; set; } = "";
-        public Guid TrackingID { get; set; }
-        public object Command { get; set; } = null!;
-        public DateTime ExecuteAfter { get; set; }
-        public DateTime ExpireOn { get; set; }
-        public bool IsComplete { get; set; }
-    }
+    sealed class ResultIgnoringTestRecord : BasicJob;
 
-    sealed class ResultIgnoringTestStorage : IJobStorageProvider<ResultIgnoringTestRecord>
+    abstract class ResultTestStorage<TRecord> : IJobStorageProvider<TRecord> where TRecord : BasicJob
     {
         readonly Lock _lock = new();
-        readonly Dictionary<Guid, ResultIgnoringTestRecord> _jobs = [];
+        readonly Dictionary<Guid, TRecord> _jobs = [];
 
         public bool DistributedJobProcessingEnabled => false;
 
-        public Task StoreJobAsync(ResultIgnoringTestRecord record, CancellationToken ct)
+        public Task StoreJobAsync(TRecord record, CancellationToken ct)
         {
             lock (_lock)
                 _jobs[record.TrackingID] = record;
@@ -858,13 +744,13 @@ public partial class JobQueueTests
             return Task.CompletedTask;
         }
 
-        public Task<ICollection<ResultIgnoringTestRecord>> GetNextBatchAsync(PendingJobSearchParams<ResultIgnoringTestRecord> parameters)
+        public Task<ICollection<TRecord>> GetNextBatchAsync(PendingJobSearchParams<TRecord> parameters)
         {
             var match = parameters.Match.Compile();
 
             lock (_lock)
             {
-                return Task.FromResult<ICollection<ResultIgnoringTestRecord>>(
+                return Task.FromResult<ICollection<TRecord>>(
                     _jobs.Values
                          .Where(match)
                          .Take(parameters.Limit)
@@ -872,7 +758,7 @@ public partial class JobQueueTests
             }
         }
 
-        public Task MarkJobAsCompleteAsync(ResultIgnoringTestRecord record, CancellationToken ct)
+        public Task MarkJobAsCompleteAsync(TRecord record, CancellationToken ct)
         {
             lock (_lock)
                 _jobs[record.TrackingID].IsComplete = true;
@@ -888,10 +774,10 @@ public partial class JobQueueTests
             return Task.CompletedTask;
         }
 
-        public Task OnHandlerExecutionFailureAsync(ResultIgnoringTestRecord record, Exception exception, CancellationToken ct)
+        public Task OnHandlerExecutionFailureAsync(TRecord record, Exception exception, CancellationToken ct)
             => Task.CompletedTask;
 
-        public Task PurgeStaleJobsAsync(StaleJobSearchParams<ResultIgnoringTestRecord> parameters)
+        public Task PurgeStaleJobsAsync(StaleJobSearchParams<TRecord> parameters)
             => Task.CompletedTask;
 
         public Task<bool> WaitForCompletionAsync(Guid trackingId, TimeSpan timeout)
@@ -903,12 +789,14 @@ public partial class JobQueueTests
                 },
                 timeout);
 
-        public ResultIgnoringTestRecord? GetJob(Guid trackingId)
+        public TRecord? GetJob(Guid trackingId)
         {
             lock (_lock)
                 return _jobs.GetValueOrDefault(trackingId);
         }
     }
+
+    sealed class ResultIgnoringTestStorage : ResultTestStorage<ResultIgnoringTestRecord>;
 
     sealed class ResultIgnoringTestCommandHandler : ICommandHandler<ResultIgnoringTestCommand, string>
     {
@@ -921,68 +809,13 @@ public partial class JobQueueTests
         public Guid TrackingID { get; set; }
     }
 
-    sealed class ResultCapableVoidTestRecord : IJobStorageRecord
-    {
-        public string QueueID { get; set; } = "";
-        public Guid TrackingID { get; set; }
-        public object Command { get; set; } = null!;
-        public DateTime ExecuteAfter { get; set; }
-        public DateTime ExpireOn { get; set; }
-        public bool IsComplete { get; set; }
-    }
+    sealed class ResultCapableVoidTestRecord : BasicJob;
 
-    sealed class ResultCapableVoidTestStorage : IJobStorageProvider<ResultCapableVoidTestRecord>, IJobResultProvider
+    sealed class ResultCapableVoidTestStorage : ResultTestStorage<ResultCapableVoidTestRecord>, IJobResultProvider
     {
-        readonly Lock _lock = new();
-        readonly Dictionary<Guid, ResultCapableVoidTestRecord> _jobs = [];
         int _storeResultCalls;
 
-        public bool DistributedJobProcessingEnabled => false;
         public int StoreResultCalls => _storeResultCalls;
-
-        public Task StoreJobAsync(ResultCapableVoidTestRecord record, CancellationToken ct)
-        {
-            lock (_lock)
-                _jobs[record.TrackingID] = record;
-
-            return Task.CompletedTask;
-        }
-
-        public Task<ICollection<ResultCapableVoidTestRecord>> GetNextBatchAsync(PendingJobSearchParams<ResultCapableVoidTestRecord> parameters)
-        {
-            var match = parameters.Match.Compile();
-
-            lock (_lock)
-            {
-                return Task.FromResult<ICollection<ResultCapableVoidTestRecord>>(
-                    _jobs.Values
-                         .Where(match)
-                         .Take(parameters.Limit)
-                         .ToArray());
-            }
-        }
-
-        public Task MarkJobAsCompleteAsync(ResultCapableVoidTestRecord record, CancellationToken ct)
-        {
-            lock (_lock)
-                _jobs[record.TrackingID].IsComplete = true;
-
-            return Task.CompletedTask;
-        }
-
-        public Task CancelJobAsync(Guid trackingId, CancellationToken ct)
-        {
-            lock (_lock)
-                _jobs[trackingId].IsComplete = true;
-
-            return Task.CompletedTask;
-        }
-
-        public Task OnHandlerExecutionFailureAsync(ResultCapableVoidTestRecord record, Exception exception, CancellationToken ct)
-            => Task.CompletedTask;
-
-        public Task PurgeStaleJobsAsync(StaleJobSearchParams<ResultCapableVoidTestRecord> parameters)
-            => Task.CompletedTask;
 
         public Task StoreJobResultAsync<TResult>(Guid trackingId, TResult result, CancellationToken ct)
         {
@@ -993,15 +826,6 @@ public partial class JobQueueTests
 
         public Task<TResult?> GetJobResultAsync<TResult>(Guid trackingId, CancellationToken ct)
             => Task.FromResult<TResult?>(default);
-
-        public Task<bool> WaitForCompletionAsync(Guid trackingId, TimeSpan timeout)
-            => WaitUntilAsync(
-                () =>
-                {
-                    lock (_lock)
-                        return _jobs.TryGetValue(trackingId, out var job) && job.IsComplete;
-                },
-                timeout);
     }
 
     sealed class ResultCapableVoidTestCommandHandler : ICommandHandler<ResultCapableVoidTestCommand>
@@ -1242,44 +1066,6 @@ public partial class JobQueueTests
         }
     }
 
-    static DistributedJob CreateDistributedJob(DateTime now,
-                                               string queueId = "test-queue",
-                                               string command = "cmd",
-                                               DateTime? executeAfter = null,
-                                               DateTime? expireOn = null,
-                                               DateTime? dequeueAfter = null)
-        => new()
-        {
-            QueueID = queueId,
-            TrackingID = Guid.NewGuid(),
-            Command = command,
-            ExecuteAfter = executeAfter ?? now.AddMinutes(-1),
-            ExpireOn = expireOn ?? now.AddHours(1),
-            DequeueAfter = dequeueAfter ?? DateTime.MinValue
-        };
-
-    static PendingJobSearchParams<DistributedJob> CreateDistributedSearchParams(DateTime now, string queueId = "test-queue", int limit = 1)
-        => new()
-        {
-            QueueID = queueId,
-            Match = PendingDistributedJobs(queueId, now),
-            Limit = limit,
-            ExecutionTimeLimit = TimeSpan.FromMinutes(10)
-        };
-
-    static Expression<Func<DistributedJob, bool>> PendingDistributedJobs(string queueId, DateTime now)
-        => job => job.QueueID == queueId &&
-                  !job.IsComplete &&
-                  job.ExecuteAfter <= now &&
-                  job.ExpireOn >= now &&
-                  job.DequeueAfter <= now;
-
-    static async Task StoreJobsAsync(DistributedJobStorage storage, params DistributedJob[] jobs)
-    {
-        foreach (var job in jobs)
-            await storage.StoreJobAsync(job, CancellationToken.None);
-    }
-
     sealed class IdempotentTestCommand : ICommand, IHasTrackingID
     {
         public required string OrderId { get; init; }
@@ -1324,15 +1110,7 @@ public partial class JobQueueTests
         public string? IdempotencyKey { get; set; }
     }
 
-    sealed class IdempotentTestRecordWithoutKey : IJobStorageRecord
-    {
-        public string QueueID { get; set; } = "";
-        public Guid TrackingID { get; set; }
-        public object Command { get; set; } = null!;
-        public DateTime ExecuteAfter { get; set; }
-        public DateTime ExpireOn { get; set; }
-        public bool IsComplete { get; set; }
-    }
+    sealed class IdempotentTestRecordWithoutKey : BasicJob;
 
     sealed class IdempotentTestStorage : IJobStorageProvider<IdempotentTestRecord>
     {

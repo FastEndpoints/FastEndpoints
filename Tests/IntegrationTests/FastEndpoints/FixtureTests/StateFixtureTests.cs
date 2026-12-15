@@ -23,10 +23,6 @@ public class StateFixtureTests(Sut App, MyStateFixture State) : TestBase<Sut, My
     public async Task Fixture_Is_Not_Null()
         => App.ShouldNotBeNull();
 
-    [Fact, Priority(1)]
-    public async Task State_Is_Injected_By_Xunit()
-        => State.Id.ShouldBe(123);
-
     [Fact, Priority(2)]
     public async Task State_Modification()
     {

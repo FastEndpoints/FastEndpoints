@@ -12,6 +12,14 @@ Please [join the discussion here](https://github.com/FastEndpoints/FastEndpoints
 
 ## New 🎉
 
+<details><summary>Check integration test responses against your OpenAPI document</summary>
+
+Install `FastEndpoints.Testing.OpenApi` in your test project and call `await this.EnableResponseContractValidationAsync();` at the start of your in-process fixture's `SetupAsync()`. Your existing async calls through `App.Client` will catch undocumented status codes, unexpected content types and JSON that doesn't match the response schema before DTO deserialization.
+
+You can also [enable validation for individual clients](https://fast-endpoints.com/docs/integration-unit-testing#response-contract-validation) and keep using an ordinary client for downloads and streams.
+
+</details>
+
 <details><summary>Partial updates with ordinary JSON requests</summary>
 
 Use `Patch<T>` on your request DTO to tell which fields the client sent. For example, with `Patch<string?> Nickname`, omitting the nickname keeps it unchanged and sending `"nickname": null` clears it.

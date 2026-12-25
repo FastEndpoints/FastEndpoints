@@ -47,6 +47,7 @@
         <Project Path="Tests/IntegrationTests/FastEndpoints.Agents/Int.Agents.csproj" />
         <Project Path="Tests/IntegrationTests/FastEndpoints.OpenApi.Kiota/Int.OpenApi.Kiota.csproj" />
         <Project Path="Tests/IntegrationTests/FastEndpoints.OpenApi/Int.OpenApi.csproj" />
+        <Project Path="Tests/IntegrationTests/FastEndpoints.Testing.OpenApi/Int.Testing.OpenApi.csproj" />
         <Project Path="Tests/IntegrationTests/FastEndpoints/Int.FastEndpoints.csproj" />
         <Project Path="Tests/IntegrationTests/FastEndpoints.OData/Int.OData.csproj" />
     </Folder>
@@ -75,4 +76,5 @@
     <Project Path="Src/OpenApi.Kiota/FastEndpoints.OpenApi.Kiota.csproj" />
     <Project Path="Src/OpenApi/FastEndpoints.OpenApi.csproj" />
     <Project Path="Src/Testing/FastEndpoints.Testing.csproj" />
+    <Project Path="Src/Testing.OpenApi/FastEndpoints.Testing.OpenApi.csproj" />
 </Solution>

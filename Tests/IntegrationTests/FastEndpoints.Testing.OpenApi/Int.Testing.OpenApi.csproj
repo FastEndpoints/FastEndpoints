@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\..\Src\Testing.OpenApi\FastEndpoints.Testing.OpenApi.csproj"/>
+        <ProjectReference Include="..\..\..\TestHarness\Web\Web.csproj"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <Content Include="../FastEndpoints.OpenApi/Snapshots/$(TargetFramework)/release-1.json" Link="release-1.json" CopyToOutputDirectory="PreserveNewest"/>
+        <Using Include="FastEndpoints.Testing"/>
+        <Using Include="Microsoft.Extensions.DependencyInjection"/>
+        <Using Include="Shouldly"/>
+        <Using Include="Xunit"/>
+        <Using Include="FastEndpoints.Testing.ResponseContractFailure" Static="true"/>
+    </ItemGroup>
+
+</Project>

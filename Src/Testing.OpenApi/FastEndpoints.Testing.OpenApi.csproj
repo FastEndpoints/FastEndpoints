@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <IsTestProject>false</IsTestProject>
+        <Description>Validate in-process integration test responses against the application's OpenAPI document.</Description>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Int.Testing.OpenApi" Key="$(PublicKey)"/>
+        <ProjectReference Include="..\Testing\FastEndpoints.Testing.csproj"/>
+        <PackageReference Include="Corvus.Text.Json" PrivateAssets="compile;contentfiles;build;buildtransitive;analyzers"/>
+        <PackageReference Include="Microsoft.SourceLink.GitHub" PrivateAssets="All"/>
+        <None Include="..\icon.png" Pack="true" PackagePath="\" Link="Content\Icon" Visible="false"/>
+    </ItemGroup>
+
+</Project>

@@ -10,6 +10,7 @@ tags: [architecture, data, gotcha]
 Remote commands and wire-format selection: [messaging.md](messaging.md#remote-rpc-and-reflection). Accepted owner policies: [gotchas.md](gotchas.md#accepted-policies-and-review-exclusions). Regression locations: [testing.md](testing.md#domain-regression-map).
 
 ## Protocol and storage contracts
+- Fan-out includes disconnected subscribers until pruning after 24 hours since last seen. Configured IDs receive events even before connecting and are exempt from pruning. Round robin selects only connected subscribers and rejects configured IDs. See `EventQueueTests.SubscriberLifecycle.cs`.
 - Default delivery uses server-streaming `sub`. `IEventHubDeliveryAck<T>` switches every hub on that provider type to duplex `sub-ack`; subscribers opt in with `IEventSubscriberDeliveryAck<T>`. Upgrade both sides together. One provider type speaks one protocol.
 - ACK confirms inbox persistence. Handler execution follows independently. Use durable, non-destructive hub storage for ACK delivery.
 - Inbox keys are the hub `TrackingID`, protected by a unique index. `StoreEventAsync` throws `DuplicateEventDeliveryException` on conflict. Duplicate acceptance preserves the original expiry, retention, and completion state.

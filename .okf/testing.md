@@ -20,7 +20,7 @@ tags: [test]
 | Framework | **xunit.v3** (MTP v2, no VSTest adapter), Shouldly, FakeItEasy |
 | Test TFMs | **net10.0;net11.0** (`Tests/Directory.Build.props`); AspVersioning unit tests are net10-only. Web, OData, OpenApi.Kiota, NativeAotChecker and MessagingAotChecker harnesses match |
 | Unit | `Tests/UnitTests/FastEndpoints` (references `Generator` + `Web` for generator/harness tests), `…/FastEndpoints.Testing`, `…/FastEndpoints.AspVersioning` (legacy `Unit.Swagger` / `Int.Swagger` are commented out in slnx; see [Harness documentation stack](#harness-documentation-stack)) |
-| Integration | `Tests/IntegrationTests/FastEndpoints` (main), OpenApi, OpenApi.Kiota, OData, Agents |
+| Integration | `Tests/IntegrationTests/FastEndpoints` (main), OpenApi, Testing.OpenApi, OpenApi.Kiota, OData, Agents |
 | AOT | `Tests/NativeAotTests/NativeAotCheckerTests` + `NativeAot.slnx` |
 | Helpers package | `Src/Testing` → `FastEndpoints.Testing` (`AppFixture`, fixtures, Bogus) |
 | Main SUT | `TestHarness/Web` (`Web.Program`) |
@@ -49,17 +49,17 @@ CI matrix and AOT exclusions: [workflows.md](workflows.md#pack-and-publish). MTP
 
 AOT tests: run `dotnet test NativeAot.slnx -c Release --framework net10.0 --verbosity minimal --max-parallel-test-modules 1` and the equivalent net11 command manually. The fixture passes the matching `-f` to publish and uses `Tests/NativeAotTests/NativeAotCheckerTests/bin/Release/<TFM>/aot` for isolated binaries. Its publish fingerprint covers the target project directory, so referenced-library-only changes require an explicit `dotnet publish TestHarness/NativeAotChecker/NativeAotChecker.csproj -c Release -f <TFM> -o Tests/NativeAotTests/NativeAotCheckerTests/bin/Release/<TFM>/aot` before smoke tests to verify a fresh native binary.
 
-Native process reuse is keyed by `TProgram`, not fixture type. For different launch environments against the same executable, use distinct marker types from its entry-point assembly (`InheritanceProgram` is an example), rather than two fixtures using `AppFixture<Program>`.
+The default `AppFixture.Aot` output is `<test project>/bin/aot/<target project name>`. Native processes are cached by `TProgram`. For different launch environments against one executable, use distinct marker types from its entry-point assembly (see `InheritanceProgram`).
 
 ## Integration and data
 - **TestBase serial + `[Priority]`:** `TestBase` / `TestBaseWithAssemblyFixture` apply method and case orderers so `[Priority]` orders `[Fact]` methods and theory rows; no consumer attribute needed. Their `DisableParallelization` flag only matters under `ParallelMode.All` (default `Collections` already runs a class serially).
-- **WAF caching:** one factory per `AppFixture` type, so factory/static state persists across tests. Register doubles in `ConfigureServices`. Teardown hook: `OnCachedWafDisposedAsync()` (cached mode + `[assembly: EnableAdvancedTesting]`).
+- **WAF caching.** Each `AppFixture` type shares one factory unless marked `[DisableWafCache]`. Register doubles in `ConfigureServices`. `[assembly: EnableAdvancedTesting]` enables cached teardown via `OnCachedWafDisposedAsync()` and forces `ParallelMode.None`.
 - **Sut pattern:** derive `AppFixture<Web.Program>`, override `ConfigureServices` / `SetupAsync` for clients and test doubles (`RegisterTestCommandHandler`, `RegisterTestEventHandler`, `RegisterTestEventReceivers` / `RegisterTestCommandReceivers`, etc.). Main `Sut` already registers both receiver open-generics.
 - **Web harness event hubs:** in the `Testing` environment, only the main `Sut` opts in with `Testing:EnableEventHubs=true`. Other fixtures must leave them disabled so they cannot replace process-wide hub routing while RPC subscribers remain attached to the main host. `RPCTests/EventQueue.cs` exercises delivery with an unrelated host running.
 - **Traits:** `[Trait("ExcludeInCiCd", "Yes")]` skips in publish/Azure pipelines (job-queue timing, some binding cases). Those tests are not a merge gate.
 - **Kiota integration project:** `Int.OpenApi.Kiota` sets `IsTestingPlatformApplication=false` and `IsTestProject=false` when `CI` (GitHub) or `TF_BUILD` (Azure) is true (heavy Kiota gen; MTP keys off the former). Local `dotnet test FastEndpoints.slnx` still runs it.
 - **Kiota command-mode subprocesses:** launch `typeof(Program).Assembly.Location` directly with `dotnet`, using its directory as the working directory. Pass `--urls http://127.0.0.1:0` so Kestrel atomically allocates an isolated port, even when port 5000 is occupied or TFMs run concurrently. The project reference copies the harness DLL, dependencies and runtime configuration into the matching test output. Do not derive the harness project path or TFM from `AppContext`: an IDE runner can supply its own base directory and target framework.
-- The checked-in `Int.FastEndpoints` runner config disables test-collection parallelization; the other integration projects (OpenApi, Agents, OpenApi.Kiota, Swagger) enable it. Tests that mutate process-wide FastEndpoints or FluentValidation state need an explicitly nonparallel collection. Azure and GitHub publish pipelines rewrite the `FastEndpoints` runner config and pass `--max-parallel-test-modules 1`; that switch serializes test modules and leaves each module's xUnit collection policy intact.
+- Among integration projects, only `Int.FastEndpoints` explicitly disables collection parallelism in its checked-in runner config. Use a nonparallel collection for tests changing process-wide FastEndpoints or FluentValidation state. Both pipelines rewrite that module's config. `--max-parallel-test-modules 1` serializes modules independently of xUnit collection settings.
 - `Mode.WaitForAny` / `WaitForNone` offload handlers with `Task.Run`. Do not assert handler side-effects immediately after those publishes; poll, or use `WaitForAll`. For "was it published", use an event receiver (see Command/event spies).
 - Unit pooled event-filter allocation checks warm and measure inside a no-GC region with `finally` cleanup, in a nonparallel collection. GC can otherwise trim warmed pool buffers and skew byte-exact comparisons.
 - No external DB for the core suite; job storage tests use in-memory/test providers.
@@ -74,16 +74,14 @@ Native process reuse is keyed by `TProgram`, not fixture type. For different lau
 | Remote event isolation | Distinct closed event/storage types and internal retry-delay overrides: [remote-events.md](remote-events.md#test-isolation) |
 | Command dispatch / middleware | `CommandBusTests`, `CommandBusScopedMiddlewareTests` in `Unit.FastEndpoints`; discovery tests require a nonparallel collection because they replace the process-wide service resolver. AOT: `CommandsTests` in `NativeAotCheckerTests`. |
 | In-process events | `EventBus*Tests`, `MessagingDiscoveryOwnerTests`, `MessagingWarmupTests`, `JobQueueWarmupTests` in `Unit.FastEndpoints`; the `Messaging` integration filter. Native AOT: `EventsTests`, `EventInheritanceTests`, and `StandaloneMessagingTests` (freshly publishes the messaging-only binary in smoke mode). Run both TFMs and preserve nonparallel/global-restoration patterns. |
-| Job dedupe / reflection | Matching unit suites and `Tests/IntegrationTests/FastEndpoints/RPCTests/` |
+| Job storage / RPC reflection | `JobQueueTests.Idempotency.cs`, `JobQueueTests.DistributedStorage.cs`, integration `MessagingTests/JobQueueTests.cs` and `RPCTests/GrpcReflection.cs` |
 | AOT binding / jobs / middleware | `Tests/NativeAotTests/`, including `EventStreamTests`, `ExceptionHandlerTests`, `X402Tests` and `FinancialIdempotencyTests`. The checker's X402 setup uses a fake `HttpMessageHandler` so the real facilitator client serialization runs. Run `NativeAotCheckerTests.csproj` with `-p:RunSmokeTests=false` for JIT/WAF; the default `true` publishes and tests Native AOT. |
 | Financial idempotency | Unit `Financial*.cs` / `MemoryFinancialIdempotencyStoreTests.cs` (`FinancialResponseCaptureTests` uses real Kestrel); integration `FinancialIdempotencyTests/` (`Sut` for memory storage, `FinancialIdempotencyFaultSut` for storage failures); harness `TestHarness/Web/[Features]/TestCases/FinancialIdempotency/` |
 | Agents schemas | `Tests/IntegrationTests/FastEndpoints.Agents/JsonSchemaBuilderTests.cs`, `McpToolSchemaRootTests.cs` |
 
 ## Native AOT gap checks
 
-`TestHarness/NativeAotChecker` covers representative public usage, not every feature. Keep it lean: add an endpoint and test only for an untested native path the analyzer cannot verify ([blind spots](gotchas.md#operational-gotchas)), and only with owner approval.
-
-**Per change (completion gate in [AGENTS.md](../AGENTS.md#before-finishing)):** if the change hits a blind spot, name the native path that is not exercised and say whether checker coverage may be needed. Do not add it unprompted.
+`TestHarness/NativeAotChecker` covers representative public usage, not every feature. Add coverage only for an untested native path the analyzer cannot verify. Follow the [approval and reporting gate](../AGENTS.md#before-finishing) and check [analyzer blind spots](gotchas.md#testing-and-service-lifetimes).
 
 **Full audit (on request):**
 1. Inventory the public feature surface of each `IsAotCompatible=true` project (`Src/**/*.csproj`). Ignore `false` projects.
@@ -112,6 +110,10 @@ Shared harness endpoints must supply stack-specific metadata to each generator w
 Legacy Swagger snapshots live in `Tests/IntegrationTests/FastEndpoints.Swagger/`: release documents use `Snapshots/<TFM>/`, while unchanged release-versioning baselines remain shared in the project root. NSwag infers a `401` for the union-login response on net11 but not net10, so do not overwrite one framework's release baseline with the other's. Review document changes before regenerating with `_updateSnapshots = true` in `SwaggerDocTests.cs` and running its tests for each TFM, then restore `false` and verify `Int.Swagger` on both TFMs. Regeneration deliberately throws after writing each file; it is not a passing verification run.
 
 ## OpenAPI regression map
+For client-side response checks, run `dotnet test Tests/IntegrationTests/FastEndpoints.Testing.OpenApi/Int.Testing.OpenApi.csproj -c Release --framework <TFM>` on both TFMs. This separate module isolates the evaluator's analyzer from generator tests and links the matching release-1 snapshot. Keep the shared Web fixture's default client unchanged.
+
+In a dedicated WAF fixture, call `EnableResponseContractValidationAsync()` once at the start of `SetupAsync()`, before headers or login. It replaces and disposes the unused default client. To preserve that client, load a same-origin OpenAPI 3.1 or 3.2 JSON document with `LoadResponseContractAsync()` and pass fresh `contract.CreateClientOptions()` to each validating client. Use ordinary clients for streams and downloads.
+
 All suites below live in `Tests/IntegrationTests/FastEndpoints.OpenApi/` (`Int.OpenApi`). Contract details: [openapi.md](openapi.md). Check focused behavior tests as well as snapshots; preserve endpoint isolation and repeated/concurrent generation coverage.
 
 `Fixture.GetCachedDocumentJsonAsync` reuses fixture-scoped immutable JSON only for unchanged-document inspection. Parse it separately per test. Keep `GetDocumentJsonAsync` for fresh generation and mutation-isolation checks, `GetDocumentJsonUnlockedAsync` for overlapping generation, and HTTP export generation uncached.
@@ -132,7 +134,7 @@ All suites below live in `Tests/IntegrationTests/FastEndpoints.OpenApi/` (`Int.O
 ## OpenAPI snapshots
 - Goldens: `Tests/IntegrationTests/FastEndpoints.OpenApi/Snapshots/<TFM>/` (`net10.0` and `net11.0`) contains `release-*.http` and `release-*.json` (including `release-versioning-*`). `SnapshotFiles.ForFramework` selects the matching baseline for reading and regeneration.
 - Regenerate goldens separately with `--framework net10.0` and `--framework net11.0`. OpenAPI 11 defaults to OpenAPI 3.2, documents QUERY operations and has different framework schema/nullability and server URL output, so its JSON and HTTP baselines are separate rather than normalizing away differences. Generated files must come from the snapshot tests, not manual edits.
-- Regeneration: set `_updateSnapshots = true` in `HttpSnapshotTests.cs` (HTTP) or `SnapshotTests.cs` (JSON), run the matching filter once per TFM, reset the flag to `false`, then rerun both to verify. Example for HTTP on net10:
+- To regenerate, set `_updateSnapshots = true` in `HttpSnapshotTests.cs` (HTTP) or `SnapshotTests.cs` (JSON), run the matching filter once per TFM, reset the flag to `false`, then rerun both to verify. The update run deliberately fails after writing. For HTTP on net10 run the following command.
   ```bash
   dotnet test Tests/IntegrationTests/FastEndpoints.OpenApi/Int.OpenApi.csproj --framework net10.0 --filter FullyQualifiedName~HttpSnapshotTests
   ```

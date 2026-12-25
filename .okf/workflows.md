@@ -11,6 +11,8 @@ tags: [build]
 - SDK and runtime requirements: [dependencies.md](dependencies.md#runtime).
 
 ## Build and run
+Run from the repository root and name the solution explicitly because there are two.
+
 ```bash
 # Primary solution
 dotnet build FastEndpoints.slnx -c Release
@@ -38,7 +40,7 @@ dotnet pack FastEndpoints.slnx -c Release
 
 Publishing uses secretless OIDC for a short-lived NuGet key. The nuget.org username is `djnitehawk`, not GitHub `dj-nitehawk`; no long-lived API key secret is needed. Push with `--skip-duplicate` because unchanged independently versioned packages may already be published.
 
-Coverage gaps: GitHub tests both TFMs but its Native AOT steps are disabled. Kiota integration is omitted under `CI`/`TF_BUILD`. Azure installs only the SDK from `global.json` and tests net11 through the `Tests/**/*.csproj` glob, so it also runs AOT and the legacy `Int.Swagger`/`Unit.Swagger` suites that `FastEndpoints.slnx` comments out; it does not test net10 or pack/push. Commands and manual coverage: [testing.md](testing.md).
+GitHub tests both TFMs with Native AOT disabled. Azure requests net11 for every `Tests/**/*.csproj`, including the AOT suite and both legacy Swagger projects omitted from the primary solution. This glob also selects net10-only `Unit.AspVersioning`, and the default Web harness lacks the NSwag registration required by `Int.Swagger`. Check actual results before assuming coverage. Both pipelines skip Kiota integration. See [testing.md](testing.md) for manual runs.
 
 Changed Agents addons must receive a new independent version in their `.csproj` before release; `--skip-duplicate` skips updated assemblies packaged under an already-published version.
 
@@ -47,13 +49,9 @@ Trusted publishing policy on nuget.org must match: owner `FastEndpoints`, repo `
 ## Changelog
 Rolling current-cycle release notes: `Src/Library/changelog.md`. Non-beta tags dump the **entire file** as the GitHub release body. Entries are purged at every release, so this is not a permanent history or Keep-a-Changelog file. No version headers. During ordinary changes, preserve the sponsorship banner and unrelated entries; do not purge entries unless explicitly asked as part of release work.
 
-The update gate is in [AGENTS.md](../AGENTS.md#before-finishing). FE-Docs-only edits do not need a changelog entry. Do not duplicate an existing `<details>` for the same change.
+FE-Docs-only edits need no entry. Update an existing `<details>` for the same change or prepend one under the matching heading using the file's template. Keep the existing headings.
 
-Prepend a new `<details>` under the matching existing heading (newest first); do not add headings. Follow the HTML comment template near the top of the file. Summaries state consumer impact, not implementation.
-
-**Voice and detail:** Write short, conversational entries in the maintainer's voice, speaking directly to users. Focus on their needs and the practical impact, not a technical dump. Prefer plain language over API inventories and implementation details. Keep useful code examples, but leave detailed setup, storage contracts, response-code matrices, and operational edge cases to the public documentation. Add a documentation pointer where appropriate. Retain essential compatibility, safety, and migration warnings. These rules stand on their own; do not rely on temporary changelog entries as tone references.
-
-- New features explain who benefits and why; fixes/improvements explain the user-visible change. Breaking changes must identify affected users and migration steps, with a before/after example when useful.
+Write short, conversational summaries in the maintainer's voice. Address users directly, explain who benefits and what changes, and include migration steps for breaking changes. Keep safety and compatibility warnings. Include before/after examples where helpful. Follow this guidance even when the rolling entries change. Link to public docs for setup, storage contracts and edge cases.
 
 ## Codegen
 - Roslyn generators, serializer contexts, and OpenAPI export: [generated-code.md](generated-code.md).
@@ -61,7 +59,7 @@ Prepend a new `<details>` under the matching existing heading (newest first); do
 ## Public documentation
 User-facing docs are the sibling `../FE-Docs/` SvelteKit site (`src/content/docs/` numbered topics). Published: https://fast-endpoints.com. Preview: https://dev.fastendpoints-doc-site.pages.dev. Setup commands are defined by [`package.json`](../../FE-Docs/package.json) and [`README.md`](../../FE-Docs/README.md).
 
-The update gate is in [AGENTS.md](../AGENTS.md#before-finishing). Match neighboring page style. Docs are not built by this repo's solutions or publish workflow.
+Use `dev` for docs development. The site publishes from `main`. Check the sibling repo's instructions before editing. The FastEndpoints solutions and publish workflow do not build the site.
 
 ```bash
 # from ../FE-Docs/

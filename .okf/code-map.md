@@ -25,6 +25,7 @@ tags: [layout]
 | `Src/Swagger/`, `Src/ClientGen*` | Legacy NSwag-era packages (slnx “Legacy” folder) |
 | `Src/Generator/`, `Src/Generator.Cli/` | Roslyn generators + CLI |
 | `Src/Testing/` | `FastEndpoints.Testing` |
+| `Src/Testing.OpenApi/` | Opt-in HTTP response contract validation for in-process fixtures |
 | `Src/Agents/` | Mcp / A2A addons + Shared linked sources |
 | `TestHarness/` | HTTP samples (`Web`, `OData`, `OpenApi.Kiota`), `Sandbox`, and AOT checkers (`NativeAotChecker`, messaging-only `MessagingAotChecker`) |
 | `Tests/UnitTests/` | Unit tests (xunit v3) |

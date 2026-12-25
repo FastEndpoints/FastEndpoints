@@ -9,7 +9,7 @@ tags: [architecture]
 
 ## Style
 - **Library monorepo** of ASP.NET Core packages (not a multi-service deployable).
-- **REPR**: one endpoint class owns Configure + Handle for a request (and optional response) DTO.
+- **REPR** endpoints declare routes through either `Configure()` or HTTP attributes. Implement exactly one handler, `HandleAsync` or `ExecuteAsync`.
 - Vertical-slice friendly: features group Request/Endpoint/Validator/Mapper; no MVC controllers required.
 - Dual registration modes: **reflection scan** (dev default) vs **source-generated type lists** (AOT / trimmed).
 
@@ -25,16 +25,26 @@ Security / OpenApi / OData / AspVersioning / Swagger (legacy) / Agents.* → Lib
 Messaging.Remote → Messaging.Remote.Core → Messaging.Core
 Messaging.Remote.Reflection → Messaging.Remote
 Messaging.Remote.Testing → Messaging.Core
+Testing.OpenApi → Testing
 Generator → Attributes
 ```
 
 `HealthChecks`, `OpenApi.Kiota`, `Testing`, `ClientGen*` and `Generator.Cli` have no project reference to Library. `Generator` is consumed as an analyzer; `Generator.Cli` runs through MSBuild targets.
 
+`Testing.OpenApi` validates published JSON on explicitly opted-in WAF clients only. Keep the handler and Corvus runtime evaluator in that test package, independent of both OpenAPI generators, server registration and native hosts.
+
 Package locations and version lines: [code-map.md](code-map.md).
 
-**Request path (simplified):** `AddFastEndpoints` registers discovery data → `UseFastEndpoints`/`MapFastEndpoints` maps routes → `FeRequestHandler` (`ResponseStarted` short-circuit) resolves endpoint instance → bind → validate → pre-processors → (`ResponseStarted` short-circuit) → `OnBeforeHandle*` → optional `SkipHandlerIfResponseStarted` short-circuit → `HandleAsync`/`ExecuteAsync` → automatic response sending (unless disabled or already started) → `OnAfterHandle*`. Post-processors run in `ExecAsync`'s `finally`, including on its early-return and error paths; they do not precede automatic response sending.
+### Request execution
 
-**Startup/mapping split (`Src/Library/Main/`):** public facades stay on `MainExtensions` (`AddFastEndpoints` / `UseFastEndpoints` / `MapFastEndpoints`, plus internal `BuildRoute` for OpenApi/Agents friend usage). Mapping orchestration is `EndpointRouteMapper`; auth policy materialization is `EndpointSecurityPolicies`; accepts/produces API explorer defaults are `EndpointProducesMetadata`; binder/validator precompile is `EndpointWarmup`. Request execution remains `FeRequestHandler` → `EndpointBootstrap` → `Endpoint.ExecAsync`.
+1. `FeRequestHandler` checks for a started response, rate limits and required content type before `EndpointBootstrap` creates the endpoint.
+2. `Endpoint.ExecAsync` checks for required financial idempotency and x402 middleware **before** its `try`. Missing middleware throws without running post-processors.
+3. Inside the `try`, check feature flags, bind, validate and run pre-processors. A started response stops execution here. After `OnBeforeHandle*`, only `SkipHandlerIfResponseStarted` enables that check again.
+4. Run `HandleAsync` or `ExecuteAsync`, send the automatic response unless disabled or already started, then run `OnAfterHandle*`. Post-processors run in `finally`, including on returns and errors inside the `try`.
+
+### Registration and mapping
+
+In `Src/Library/Main/`, keep `AddFastEndpoints`, `UseFastEndpoints` and `MapFastEndpoints` on `MainExtensions`, alongside internal `BuildRoute` for OpenApi and Agents. `EndpointRouteMapper` coordinates mapping. `EndpointSecurityPolicies` builds authorization policies, `EndpointProducesMetadata` supplies API Explorer defaults and `EndpointWarmup` precompiles binders and validators.
 
 **Discovery ownership:** `AddFastEndpoints` resolves the type list once (`EndpointData.DiscoverTypes` for reflection, or source-generated `DiscoveredTypes`), and `AddFastEndpointsCore` builds both catalogs from it. `EndpointData` builds the HTTP endpoint definition catalog only (`Found`). `MessagingDiscovery` builds the command registry and event catalog for both full and standalone registration; one instance per provider owns both, registered through the shared `AddMessagingServices` helper. `AddFastEndpoints` registers it last-wins and `AddMessaging`/`AddJobQueues` use `TryAdd`, so when both run (any order) commands and events come from FE's type list only. `Factory.AddServicesForUnitTesting` registers an empty `MessagingDiscovery` the same way, so an `AddFastEndpoints` call in the `AddTestServices` callback wins, but `AddMessaging` there does not. Event ownership/configuration contracts: [messaging.md](messaging.md#in-process-event-ownership-and-inheritance). Skip `AddMessaging` when `AddFastEndpoints` already ran; do not invent a second registration owner.
 
@@ -55,7 +65,8 @@ Package locations and version lines: [code-map.md](code-map.md).
 ## Security / auth
 - Auth is ASP.NET Core middleware + optional `FastEndpoints.Security` (`Src/Security`): JWT bearer, cookies, refresh, revocation.
 - Endpoint `Configure()`: `AllowAnonymous()`, roles/permissions/policies; `AccessControl(...)` can emit constants via Generator. Global options: `Config.Security`.
-- Feature flags: implement `IFeatureFlag`, call `FeatureFlag<T>()` to disable an endpoint at runtime.
+- `FeatureFlag<T>()` checks `IFeatureFlag.IsEnabledAsync` before binding. A disabled flag short-circuits with 404 unless the response already started.
+- MCP and A2A invoke `ExecAsync` directly. Endpoint HTTP roles, permissions and `AllowAnonymous()` do not govern agent access. Authorize transport routes separately and use `ToolVisibilityFilter` / `SkillVisibilityFilter` for listing and invocation. Both default to authenticated callers.
 - Remote messaging is trusted-network RPC unless the consumer adds auth.
 
 ## Invariants
@@ -68,4 +79,4 @@ Package locations and version lines: [code-map.md](code-map.md).
 - `Src/Library/Main/EndpointRouteMapper.cs`
 - `Src/Library/Endpoint/Endpoint.cs`
 - `Src/**/*.csproj`
-- `Src/Library/Metadata.cs`
+- `Src/Agents/`
